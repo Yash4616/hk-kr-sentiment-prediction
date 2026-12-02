@@ -40,7 +40,7 @@ async function pageFunction(context) {
             channel: ud.channel,
             post_id: dataPost,
             ts: ts,
-            text: m.find('.tgme_widget_message_text').first().text(),
+            text: $('<div>' + (m.find('.tgme_widget_message_text').first().html() || '').replace(/<br\s*\/?>/gi, '\n') + '</div>').text(),
             views: parseCount(m.find('.tgme_widget_message_views').first().text()),
             reactions: reactions,
             forwarded_from: m.find('.tgme_widget_message_forwarded_from_name').text().trim() || null,
@@ -52,11 +52,16 @@ async function pageFunction(context) {
     });
 
     const depth = ud.depth || 0;
-    if (minId && oldest && new Date(oldest) >= new Date(ud.minTs) && depth < ud.maxPages) {
+    // optional id boundary so several chains can cover disjoint id ranges in parallel
+    const aboveStop = !ud.stopBeforeId || minId > ud.stopBeforeId;
+    if (minId && oldest && new Date(oldest) >= new Date(ud.minTs) && depth < ud.maxPages && aboveStop) {
         await context.enqueueRequest({
             url: `https://t.me/s/${ud.channel}?before=${minId}`,
             userData: { ...ud, depth: depth + 1 },
         });
+    }
+    if (depth >= ud.maxPages && oldest && new Date(oldest) >= new Date(ud.minTs)) {
+        log.warning(`${ud.channel}: page cap reached before the window start (oldest=${oldest})`);
     }
     log.info(`${ud.channel} depth=${depth} items=${items.length} oldest=${oldest}`);
     return items;

@@ -32,6 +32,14 @@ def scrape(as_of: str = "now", source: list[str] = typer.Option(None, help="limi
 
 
 @app.command()
+def backfill(verbose: bool = True):
+    """Fill series that hit a page cap (parallel id-range chains on Apify), then re-run `ingest`."""
+    s = _setup(verbose)
+    s.require_keys()
+    typer.echo(pipeline.backfill(s))
+
+
+@app.command()
 def ingest(as_of: str = typer.Option(None, help="defaults to the last scrape time"), no_news: bool = False, verbose: bool = True):
     """Normalise raw posts, fetch Exa news and price bars."""
     s = _setup(verbose)
@@ -81,11 +89,12 @@ def check(verbose: bool = True):
 def run_all(as_of: str = "now", skip_scrape: bool = False, no_model: bool = False, n_perm: int = 100, verbose: bool = True):
     """Every stage end to end."""
     s = _setup(verbose)
-    s.require_keys()
     ts = _as_of(as_of)
     if not skip_scrape:
+        s.require_keys()
         pipeline.scrape(s, ts)
-    pipeline.ingest(s, None if skip_scrape else ts)
+    # a rebuild reuses the archived posts and the cached news; prices are re-read from Yahoo
+    pipeline.ingest(s, None if skip_scrape else ts, fetch_news=not skip_scrape)
     pipeline.score(s, use_model=not no_model)
     pipeline.features(s)
     pipeline.model(s, n_perm=n_perm)

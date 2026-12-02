@@ -27,13 +27,19 @@ async function pageFunction(context) {
     }));
 
     const oldest = posts.length ? posts[posts.length - 1].writtenAt : null;
+    const lastId = posts.length ? parseInt(posts[posts.length - 1].id, 10) : null;
     const depth = ud.depth || 0;
-    if (res.lastOffset && oldest && oldest >= ud.minLocal && depth < ud.maxPages) {
+    // optional id boundary so several chains can cover disjoint id ranges in parallel
+    const aboveStop = !ud.stopBelowId || (lastId && lastId > ud.stopBelowId);
+    if (res.lastOffset && oldest && oldest >= ud.minLocal && depth < ud.maxPages && aboveStop) {
         const base = request.url.split('&offset=')[0];
         await context.enqueueRequest({
             url: `${base}&offset=${res.lastOffset}`,
             userData: { ...ud, depth: depth + 1 },
         });
+    }
+    if (depth >= ud.maxPages && oldest && oldest >= ud.minLocal) {
+        log.warning(`naver ${ud.symbol}: page cap reached before the window start (oldest=${oldest})`);
     }
     log.info(`naver ${ud.symbol} depth=${depth} n=${items.length} oldest=${oldest}`);
     return items;

@@ -33,16 +33,20 @@ def _load(model_name: str):
     return _CACHE[model_name]
 
 
-def model_scores(texts: list[str], model_name: str, batch_size: int = 64, max_len: int = 96) -> tuple[np.ndarray, np.ndarray]:
-    """Return (P(pos) - P(neg), max class probability) for each text. Identical texts are scored once."""
+def model_scores(texts: list[str], model_name: str, batch_size: int = 64, max_len: int = 96,
+                 cache: dict[str, tuple[float, float]] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Return (P(pos) - P(neg), max class probability) for each text. Identical texts are scored once;
+    texts already in ``cache`` (from an earlier run with the same model) are not scored again."""
     import torch
 
     if not texts:
         return np.array([]), np.array([])
-    tok, mdl, pos, neg = _load(model_name)
-    # unique texts, shortest first, so each batch pads to a similar length
-    uniq = sorted(dict.fromkeys(texts), key=len)
-    out: dict[str, tuple[float, float]] = {}
+    out: dict[str, tuple[float, float]] = {t: cache[t] for t in set(texts) if cache and t in cache}
+    # unique unscored texts, shortest first, so each batch pads to a similar length
+    uniq = sorted((t for t in dict.fromkeys(texts) if t not in out), key=len)
+    if uniq:
+        tok, mdl, pos, neg = _load(model_name)
+    log.info("%s: %d cached, %d to score", model_name, len(out), len(uniq))
     with torch.inference_mode():
         for i in range(0, len(uniq), batch_size):
             batch = uniq[i:i + batch_size]
@@ -64,14 +68,15 @@ def blend(model: np.ndarray, lex: np.ndarray, hits: np.ndarray, w: float) -> np.
     return np.clip(out, -1, 1)
 
 
-def score_frame(df: pd.DataFrame, text_col: str, lang_col: str, model_name: str | None, w: float, max_chars: int = 400, batch_size: int = 32) -> pd.DataFrame:
+def score_frame(df: pd.DataFrame, text_col: str, lang_col: str, model_name: str | None, w: float, max_chars: int = 400, batch_size: int = 32,
+                cache: dict | None = None) -> pd.DataFrame:
     df = df.copy()
     lex = load_lexicons()
     lex_res = [lexicon_score(t, l, lex) for t, l in zip(df[text_col], df[lang_col])]
     df["sent_lexicon"] = [r[0] for r in lex_res]
     df["lex_hits"] = [r[1] for r in lex_res]
     if model_name:
-        s, c = model_scores([t[:max_chars] for t in df[text_col]], model_name, batch_size=batch_size)
+        s, c = model_scores([t[:max_chars] for t in df[text_col]], model_name, batch_size=batch_size, cache=cache)
         df["sent_model"], df["model_conf"] = s, c
         df["sent"] = blend(df["sent_model"].to_numpy(), df["sent_lexicon"].to_numpy(), df["lex_hits"].to_numpy(), w)
     else:
@@ -81,11 +86,17 @@ def score_frame(df: pd.DataFrame, text_col: str, lang_col: str, model_name: str 
     return df
 
 
-def score_posts(posts: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.DataFrame:
+def score_posts(posts: pd.DataFrame, cfg: dict, use_model: bool = True, cache: dict | None = None) -> pd.DataFrame:
     return score_frame(
         posts, "text_clean", "lang", cfg["social_model"] if use_model else None,
-        float(cfg["model_weight"]), int(cfg.get("max_chars", 400)), int(cfg.get("batch_size", 32)),
+        float(cfg["model_weight"]), int(cfg.get("max_chars", 400)), int(cfg.get("batch_size", 32)), cache,
     )
+
+
+def cache_from(scored: pd.DataFrame, max_chars: int) -> dict[str, tuple[float, float]]:
+    """Model scores of an earlier scoring run, keyed like ``model_scores`` keys its texts."""
+    ok = scored.dropna(subset=["sent_model"])
+    return {t[:max_chars]: (float(s), float(c)) for t, s, c in zip(ok["text_clean"], ok["sent_model"], ok["model_conf"])}
 
 
 def score_news(news: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.DataFrame:

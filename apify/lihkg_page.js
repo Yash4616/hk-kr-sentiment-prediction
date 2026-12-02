@@ -55,7 +55,7 @@ async function pageFunction(context) {
             .sort((a, b) => rank(a) - rank(b) || (b.no_of_reply || 0) - (a.no_of_reply || 0))
             .slice(0, ud.maxThreads);
         for (const t of threads) {
-            const lastPage = Math.max(1, Math.ceil((t.no_of_reply || 1) / 25));
+            const lastPage = t.total_page || Math.max(1, Math.ceil(((t.no_of_reply || 0) + 1) / 25));
             await context.enqueueRequest({
                 url: `https://lihkg.com/thread/${t.thread_id}/page/${lastPage}`,
                 userData: { ...ud, label: 'THREAD', threadId: t.thread_id, title: t.title, pageNo: lastPage, depth: 0 },

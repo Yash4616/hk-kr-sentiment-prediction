@@ -11,7 +11,7 @@ Total about 9.5 hours of build time. The 10-day scrape runs on Apify **in the ba
 | **5** | 4:00–5:00 | Bar features + S/R confluence levels | 9, 10 | No-look-ahead test green |
 | **6** | 5:00–6:30 | Walk-forward models, baselines, ablation, DM + permutation tests | 11 | `metrics.json` written |
 | **7** | 6:30–8:00 | Position engine + visual HTML report | 12, 13 | Report renders both exchanges |
-| **8** | 8:00–9:30 | `run-all` from clean, README, n+1 prediction logged, attribution scan | 14 | Submission-ready |
+| **8** | 8:00–9:30 | `run-all` from clean, README, n+1 prediction logged | 14 | Submission-ready |
 | next morning | 5 min | `senti check`: score the logged n+1 prediction against the actual price | 12 | Live scorecard filled (optional add-on to the submission) |
 
 ## How "predict n+1 and check" is covered in one day
@@ -48,4 +48,3 @@ Total about 9.5 hours of build time. The 10-day scrape runs on Apify **in the ba
 - [ ] Per ticker: ticker, name, current price, sentiment, direction, position, S/R levels
 - [ ] Visual report per exchange, sorted by mentions / sentiment, with direction
 - [ ] n+1 prediction with walk-forward OOS validation, hold-out, and a live forward check
-- [ ] No tool or co-author attribution anywhere (files, commits, metadata)

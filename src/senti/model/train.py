@@ -90,25 +90,39 @@ def run_walk_forward(d: pd.DataFrame, min_train_times: int, embargo: int, models
     return out.dropna(subset=["random_walk"]).reset_index(drop=True)
 
 
-def metrics(y: np.ndarray, pred: np.ndarray) -> dict:
-    """Errors in basis points of return (scale-free across HKD/KRW), plus direction stats."""
+def metrics(y: np.ndarray, pred: np.ndarray, times: np.ndarray | None = None) -> dict:
+    """Errors in basis points of return (scale-free across HKD/KRW), plus direction stats.
+
+    Rows of the same bar time are strongly correlated across stocks, so with ``times`` the hit-rate
+    p-value uses one effective observation per bar time instead of one per row."""
     e = (pred - y) * 1e4
     ape = np.abs(np.exp(pred) - np.exp(y)) / np.exp(y) * 100
     nz = (pred != 0) & (y != 0)
-    hits = int((np.sign(pred[nz]) == np.sign(y[nz])).sum())
-    n_dir = int(nz.sum())
+    hit = (np.sign(pred[nz]) == np.sign(y[nz])).astype(float)
+    hits, n_dir = int(hit.sum()), int(nz.sum())
+    n_eff, k_eff = n_dir, hits
+    if times is not None and n_dir:
+        per_time = pd.Series(hit).groupby(np.asarray(times)[nz]).mean()
+        n_eff = int(len(per_time))
+        k_eff = int(round(per_time.mean() * n_eff))
     ic = stats.spearmanr(pred, y).statistic if np.std(pred) > 0 else np.nan
     return {
         "mae": float(np.mean(np.abs(e))), "rmse": float(np.sqrt(np.mean(e ** 2))), "mape": float(np.mean(ape)),
         "hit_rate": hits / n_dir if n_dir else float("nan"),
-        "hit_p": float(stats.binomtest(hits, n_dir, 0.5, alternative="greater").pvalue) if n_dir else float("nan"),
+        "hit_p": float(stats.binomtest(k_eff, n_eff, 0.5, alternative="greater").pvalue) if n_eff else float("nan"),
+        "n_eff": n_eff,
         "ic": float(ic) if ic == ic else float("nan"), "n": int(len(y)),
     }
 
 
-def dm_test(y: np.ndarray, pred: np.ndarray, base: np.ndarray, lag: int = 1) -> dict:
-    """Diebold-Mariano on squared errors (negative stat = model beats the baseline), HAC variance."""
+def dm_test(y: np.ndarray, pred: np.ndarray, base: np.ndarray, lag: int = 1, times: np.ndarray | None = None) -> dict:
+    """Diebold-Mariano on squared errors (negative stat = model beats the baseline), HAC variance.
+
+    With ``times`` the loss differential is first averaged per bar time, so the test runs on a
+    time series instead of on cross-sectionally correlated panel rows."""
     d = (pred - y) ** 2 - (base - y) ** 2
+    if times is not None:
+        d = pd.Series(d).groupby(np.asarray(times)).mean().sort_index().to_numpy()
     n = len(d)
     dc = d - d.mean()
     var = np.sum(dc ** 2) / n
@@ -146,12 +160,14 @@ def evaluate_exchange(d: pd.DataFrame, tz: str, min_train_times: int, embargo: i
     pre = oos[~hold]
     names = ["random_walk", "momentum"] + list(LEARNED)
     res = {"n_obs": int(len(oos)), "n_train_rows": int(len(d)), "unit": "bps of return"}
-    res["models"] = {m: metrics(oos["y"].to_numpy(), oos[m].to_numpy()) for m in names}
+    t = oos["close_utc"].to_numpy()
+    res["models"] = {m: metrics(oos["y"].to_numpy(), oos[m].to_numpy(), t) for m in names}
     pre_rmse = {m: metrics(pre["y"].to_numpy(), pre[m].to_numpy())["rmse"] for m in names} if len(pre) else {}
     best = min(pre_rmse, key=pre_rmse.get) if pre_rmse else "ridge_all"
     best_learned = min(LEARNED, key=lambda m: pre_rmse.get(m, np.inf)) if pre_rmse else "ridge_all"
     res["best_model"], res["best_learned_model"] = best, best_learned
     pu = oos["p_up"].dropna()
+    pu = pu[oos.loc[pu.index, "y"] != 0]          # zero returns are neither up nor down
     yy = oos.loc[pu.index, "y"]
     res["direction_model"] = {"name": "logit_dir", "hit_rate": float(((pu > 0.5) == (yy > 0)).mean()) if len(pu) else float("nan"), "n": int(len(pu))}
     res["ablation"] = [
@@ -159,9 +175,10 @@ def evaluate_exchange(d: pd.DataFrame, tz: str, min_train_times: int, embargo: i
         for m, fs in (("ridge_price", "price"), ("ridge_social", "price+social"), ("ridge_news", "price+news"), ("ridge_all", "all"))
     ]
     res["dm_test"] = {"model": best_learned, "vs": "random_walk",
-                      **dm_test(oos["y"].to_numpy(), oos[best_learned].to_numpy(), oos["random_walk"].to_numpy())}
+                      **dm_test(oos["y"].to_numpy(), oos[best_learned].to_numpy(), oos["random_walk"].to_numpy(), times=t)}
     h = oos[hold]
-    res["holdout"] = {"model": best_learned, "day": str(local_day.max()), **metrics(h["y"].to_numpy(), h[best_learned].to_numpy())} if len(h) else None
+    res["holdout"] = {"model": best_learned, "day": str(local_day.max()),
+                      **metrics(h["y"].to_numpy(), h[best_learned].to_numpy(), h["close_utc"].to_numpy())} if len(h) else None
     res["permutation"] = permutation_test(d, min_train_times, embargo, n_perm) if n_perm else None
     oos["is_holdout"] = hold.to_numpy()
     return res, oos

@@ -989,11 +989,12 @@ def _validation_ex(d: Data, ex: str, figs: Figs, symbols: list[str]) -> dict:
         dict(mae=fmt_num(dy.get("mae"), 3), rmse=fmt_num(dy.get("rmse"), 3), hit=fmt_pct(dy.get("hit_rate"), 1, scale=100.0), n=fmt_int(dy.get("n"))) if dy else None
     )
     # out-of-sample figures
-    o = _oos_frame(d, ex, str(best))
+    o = _oos_frame(d, ex, str(m.get("best_learned_model") or best))
     out["has_oos"] = not o.empty
     if not o.empty:
         ok = o.dropna(subset=["pred_ret", "act_ret"])
-        out["oos_stats"] = f"{fmt_int(len(o))} walk-forward predictions, {fmt_int(int(o['is_holdout'].astype(bool).sum()) if 'is_holdout' in o.columns else 0)} of them on the hold-out day."
+        ml = m.get("best_learned_model") or best
+        out["oos_stats"] = f"{MODEL_LABEL.get(ml, ml)}: {fmt_int(len(o))} walk-forward predictions, {fmt_int(int(o['is_holdout'].astype(bool).sum()) if 'is_holdout' in o.columns else 0)} of them on the hold-out day."
         if len(ok) >= 3:
             sc = _scatter_fig(o)
             out["scatter"] = figs.add(f"fig-scatter-{ex}", sc, 360, f"{ex} predicted versus actual next-bar change")
@@ -1200,7 +1201,7 @@ def build_report(processed_dir: Path, out_path: Path) -> Path:
         for ex in EXCHANGES
     }
     exchanges = {
-        ex: _exchange_ctx(d, ex, boards[ex], figs, cov[ex], as_of, (d.metrics.get(ex) or {}).get("best_model") if isinstance(d.metrics.get(ex), dict) else None)
+        ex: _exchange_ctx(d, ex, boards[ex], figs, cov[ex], as_of, ((d.metrics.get(ex) or {}).get("best_learned_model") or (d.metrics.get(ex) or {}).get("best_model")) if isinstance(d.metrics.get(ex), dict) else None)
         for ex in EXCHANGES
     }
     overview_fig = figs.add("fig-forecast", _forecast_fig(boards), 330, "Next-bar forecast change for every ticker") if any(boards.values()) else None

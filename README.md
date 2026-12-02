@@ -125,6 +125,6 @@ config/       settings.yaml (tickers, aliases, sources, caps) + slang lexicons
 src/senti/    ingest/ · nlp/ · features/ · model/ · signals/ · report/ · pipeline.py · cli.py
 tests/        pytest suite (time alignment, parsing, NLP, levels, models, report)
 data/         raw/ (archived Apify output) · interim/ · processed/ · labels/
-reports/      generated HTML reports
+reports/      HTML reports written by `senti report`
 docs/         brief, plan, roadmap
 ```

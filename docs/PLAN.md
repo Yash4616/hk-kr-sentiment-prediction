@@ -35,7 +35,6 @@
 - **No look-ahead:** features for bar *n* use only records with `ts_utc < bar_close_utc(n)`. Target = close of the next *trading* bar *n+1*.
 - Secrets live only in `.env` (`APIFY_TOKEN`, `EXA_API_KEY`). `.env` is git-ignored and `.env.example` is committed.
 - Raw scrape output is saved untouched in `data/raw/<source>/<run_id>.jsonl` so every later stage can be re-run offline.
-- No tool or code-generation attribution anywhere: no "created with/by" notes and no co-author or co-developed lines, whether in files, comments, docstrings, the report, commit messages (no `Co-Authored-By` trailers) or package metadata. The author field is your name only.
 - Report is a single self-contained HTML file: `reports/report_<as_of>.html`.
 
 ## 2. Architecture
@@ -359,7 +358,6 @@ Sections per exchange (tabs HK | KR):
 - [ ] `senti run-all --as-of now` on a clean checkout finishes, writes the report, and logs the live n+1 prediction (scored the next morning with `senti check`)
 - [ ] `pytest -q` is all green. The live tests are run once manually
 - [ ] README: setup, `.env`, commands, architecture diagram, results summary, limitations
-- [ ] Attribution scan: search the files and `git log` for co-author trailers, "generated with/by" notes and tool names; the search must return nothing
 - [ ] Commit, tag `v1.0`
 
 ---

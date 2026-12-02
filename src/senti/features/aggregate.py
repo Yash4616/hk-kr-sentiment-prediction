@@ -44,8 +44,11 @@ def _decay(num: pd.Series, den: pd.Series, halflife: float) -> pd.Series:
     return (n / d.replace(0, np.nan))
 
 
-def social_features(bars: pd.DataFrame, posts: pd.DataFrame, sources: list[str]) -> pd.DataFrame:
-    """Features for ONE symbol. ``bars`` sorted by close_utc; ``posts`` already filtered to that symbol."""
+def social_features(bars: pd.DataFrame, posts: pd.DataFrame, sources: list[str], window_start: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Features for ONE symbol. ``bars`` sorted by close_utc; ``posts`` already filtered to that symbol.
+
+    Bars before ``window_start`` (no social data was collected for them) are excluded from the
+    mention z-score baseline, so "abnormal buzz" is measured against the scraped window only."""
     f = pd.DataFrame(index=pd.DatetimeIndex(bars["close_utc"], name="close_utc"))
     p = posts[~posts["is_spam"] & ~posts["is_dup"]].copy()
     p["w"] = engagement_weight(p)
@@ -63,6 +66,8 @@ def social_features(bars: pd.DataFrame, posts: pd.DataFrame, sources: list[str])
                        / pn.ewm(halflife=HALFLIFE_BARS, adjust=False).mean().replace(0, np.nan)).fillna(0.5)
     f["disagreement"] = agg["disagreement"].fillna(0.0)
     lm = np.log1p(f["mentions"])
+    if window_start is not None:
+        lm = lm.where(f.index >= window_start)
     mu = lm.expanding(min_periods=6).mean()
     sd = lm.expanding(min_periods=6).std().replace(0, np.nan)
     f["mention_z"] = ((lm - mu) / sd).fillna(0.0)
@@ -93,13 +98,14 @@ def news_features(closes: pd.Series, news: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["close_utc", "news_sent_decay", "news_count_72h"])
 
 
-def build_bar_features(bars: pd.DataFrame, posts: pd.DataFrame, news: pd.DataFrame, exchanges: dict) -> pd.DataFrame:
+def build_bar_features(bars: pd.DataFrame, posts: pd.DataFrame, news: pd.DataFrame, exchanges: dict,
+                       window_start: pd.Timestamp | None = None) -> pd.DataFrame:
     """bars: 60m bars WITH technicals for all symbols. Returns one row per (symbol, bar) incl. target."""
     out = []
     for sym, b in bars.groupby("symbol"):
         b = b.sort_values("close_utc").reset_index(drop=True)
         ex = b["exchange"].iloc[0]
-        sf = social_features(b, posts[posts["ticker"] == sym], exchanges[ex].sources)
+        sf = social_features(b, posts[posts["ticker"] == sym], exchanges[ex].sources, window_start)
         nf = news_features(b["close_utc"], news[news["symbol"] == sym] if not news.empty else news)
         f = b.merge(sf, on="close_utc", how="left").merge(nf, on="close_utc", how="left")
         f["social_news_gap"] = f["sent_decay"] - f["news_sent_decay"]

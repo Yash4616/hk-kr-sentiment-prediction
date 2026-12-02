@@ -27,7 +27,8 @@ exchanges:
       - symbol: "9988"
         yf: 9988.HK
         name: Alibaba Group
-        aliases: [阿里巴巴, 阿里, Alibaba, BABA]
+        aliases: [阿里巴巴, Alibaba, BABA]
+        ambiguous_aliases: [阿里]          # also 阿里云 product news: needs a finance word nearby
         code_aliases: ["9988", "09988"]
       - symbol: "3690"
         yf: 3690.HK

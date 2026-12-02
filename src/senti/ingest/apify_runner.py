@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from apify_client import ApifyClient
 
@@ -200,10 +201,90 @@ def archive(source: str, run_id: str, items: list[dict]) -> Path:
 
 
 def load_raw(source: str, run_id: str | None = None) -> list[dict]:
-    """Load archived items for a source (latest run if run_id is None)."""
+    """Load archived items for a source: every file of one run (main + backfill parts).
+
+    ``run_id`` defaults to the latest run. Files are named ``<run_id>.jsonl`` or ``<run_id>_<part>.jsonl``.
+    """
     d = RAW / source
-    files = sorted(d.glob("*.jsonl")) if run_id is None else [d / f"{run_id}.jsonl"]
+    files = sorted(d.glob("*.jsonl"))
     if not files:
         return []
-    with files[-1].open(encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    base = run_id or max(f.stem.split("_")[0] for f in files if not f.stem.startswith("0000"))
+    items = []
+    for f in files:
+        if f.stem == base or f.stem.startswith(base + "_"):
+            with f.open(encoding="utf-8") as fh:
+                items += [json.loads(line) for line in fh if line.strip()]
+    return items
+
+
+def _chains(hi: float, lo: float, n: int) -> list[tuple[int, int | None]]:
+    """Split the id range (lo, hi] into n chains: (start id, stop id) pairs, newest first; the last has no stop id."""
+    b = np.linspace(hi, lo, n + 1).astype(int)
+    return [(int(b[i]), int(b[i + 1]) if i < n - 1 else None) for i in range(n)]
+
+
+def detect_gaps(posts: pd.DataFrame, start: pd.Timestamp, caps: dict[str, int], slack_h: float = 12) -> dict[str, list[str]]:
+    """Series that hit their page cap (post count at the cap) and stop well after the window start."""
+    gaps: dict[str, list[str]] = {}
+    for src, key in (("naver", "ticker"), ("telegram", "author_id")):
+        p = posts[posts["source"] == src]
+        stats = p.groupby(key)["ts_utc"].agg(["min", "size"])
+        for k, row in stats.iterrows():
+            if row["min"] > start + pd.Timedelta(hours=slack_h) and row["size"] >= 0.9 * caps[src]:
+                gaps.setdefault(src, []).append(str(k))
+    return gaps
+
+
+def page_caps(settings: Settings) -> dict[str, int]:
+    """Maximum number of posts one series can return before its page cap stops it."""
+    src = settings.raw["sources"]
+    return {"naver": src["naver"]["max_pages_per_ticker"] * src["naver"]["page_size"],
+            "telegram": src["telegram"]["max_pages_per_channel"] * 20}
+
+
+def backfill_jobs(settings: Settings, as_of: pd.Timestamp, posts: pd.DataFrame, n_chains: int = 8) -> list[SourceJob]:
+    """Fill coverage gaps with several parallel paging chains that start at evenly spaced post ids.
+
+    Naver post ids are site-wide and increase with time, so the id at the window start is interpolated
+    from fully covered tickers. Telegram message ids increase per channel, so each channel's id rate
+    is extrapolated back to the window start (with a 15% margin)."""
+    start, _ = window(settings, as_of)
+    gaps = detect_gaps(posts, start, page_caps(settings))
+    jobs = []
+    if gaps.get("naver"):
+        nv = posts[posts["source"] == "naver"].assign(pid=lambda d: d["post_id"].astype(np.int64)).sort_values("ts_utc")
+        t_ns = nv["ts_utc"].dt.as_unit("ns").astype("int64").to_numpy()
+        id_at_start = int(np.interp(start.as_unit("ns").value, t_ns, nv["pid"].to_numpy()))
+        min_local = start.tz_convert(settings.exchanges["KR"].tz).strftime("%Y-%m-%dT%H:%M:%S")
+        base = "https://m.stock.naver.com/front-api/discussion/list?discussionType=domesticStock&itemCode={}&pageSize=100"
+        urls = []
+        for sym in gaps["naver"]:
+            lo_have = int(nv.loc[nv["ticker"] == sym, "pid"].min())
+            for hi, stop in _chains(lo_have, id_at_start - 2000, n_chains):
+                ud = {"symbol": sym, "minLocal": min_local, "maxPages": 400, "depth": 0}
+                if stop:
+                    ud["stopBelowId"] = stop
+                urls.append({"url": base.format(sym) + f"&offset=-{hi}", "userData": ud})
+        jobs.append(SourceJob("naver", settings.raw["apify"]["cheerio_actor"], {
+            "startUrls": urls, "pageFunction": _page_fn("naver_page.js"), "additionalMimeTypes": ["application/json"],
+            "proxyConfiguration": {"useApifyProxy": True}, "maxConcurrency": 16, "maxRequestRetries": 3,
+        }))
+    if gaps.get("telegram"):
+        tg = posts[posts["source"] == "telegram"].assign(mid=lambda d: d["post_id"].str.split("/").str[1].astype(np.int64))
+        urls = []
+        for ch in gaps["telegram"]:
+            c = tg[tg["author_id"] == ch]
+            rate = (c["mid"].max() - c["mid"].min()) / max(1.0, (c["ts_utc"].max() - c["ts_utc"].min()).total_seconds())
+            lo_have = int(c["mid"].min())
+            est_start = int(lo_have - rate * (c["ts_utc"].min() - start).total_seconds() * 1.15)
+            for hi, stop in _chains(lo_have, max(1, est_start), max(2, n_chains // 2)):
+                ud = {"channel": ch, "minTs": start.isoformat(), "maxPages": 400, "depth": 0}
+                if stop:
+                    ud["stopBeforeId"] = stop
+                urls.append({"url": f"https://t.me/s/{ch}?before={hi}", "userData": ud})
+        jobs.append(SourceJob("telegram", settings.raw["apify"]["cheerio_actor"], {
+            "startUrls": urls, "pageFunction": _page_fn("telegram_page.js"),
+            "proxyConfiguration": {"useApifyProxy": True}, "maxConcurrency": 8, "maxRequestRetries": 3,
+        }))
+    return jobs

@@ -106,3 +106,17 @@ def test_prepare_matches_hk_posts_without_board_ticker():
     posts["ticker"] = posts["ticker"].astype("str")  # pandas string dtype turns None into NaN
     out = prepare_posts(posts, load_settings())
     assert sorted(out["ticker"]) == ["005930", "0700", "9988"]
+
+
+def test_mention_z_baseline_ignores_bars_before_scrape_window():
+    closes = pd.date_range("2026-11-01 02:00", periods=60, freq="h", tz="UTC")
+    start = closes[41]
+    ts = [closes[i] - pd.Timedelta(minutes=5) for i in range(41, 60) for _ in range(3)]
+    posts = pd.DataFrame({"ts_utc": ts, "sent": 0.1, "likes": 0, "reposts": 0, "views": 0, "author_followers": np.nan,
+                          "is_spam": False, "is_dup": False, "source": "naver"})
+    f = social_features(pd.DataFrame({"close_utc": closes}), posts, ["naver", "daum"], window_start=start)
+    # constant 3 posts per bar inside the window: no abnormal buzz once the baseline has warmed up
+    assert (f["mention_z"].iloc[48:].abs() < 1e-9).all()
+    # without the window, the 40 empty pre-window bars make every in-window bar look abnormal
+    g = social_features(pd.DataFrame({"close_utc": closes}), posts, ["naver", "daum"])
+    assert (g["mention_z"].iloc[48:] > 1).all()

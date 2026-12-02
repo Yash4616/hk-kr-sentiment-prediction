@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 
+import numpy as np
 import pandas as pd
 
 from senti.config import Settings
@@ -38,6 +39,18 @@ def _tickers_for(row, settings: Settings) -> list[str]:
     return []
 
 
+def _trailing_hour_counts(df: pd.DataFrame) -> pd.Series:
+    out = pd.Series(1, index=df.index)
+    ns = df["ts_utc"].dt.as_unit("ns").astype("int64")
+    for _, idx in df[df["author_id"].notna()].groupby(["ticker", "author_id"]).groups.items():
+        t = ns.loc[idx].to_numpy()
+        order = np.argsort(t, kind="stable")
+        ts = t[order]
+        cnt = np.arange(len(ts)) - np.searchsorted(ts, ts - 3_600_000_000_000, side="left") + 1
+        out.loc[np.asarray(idx)[order]] = cnt
+    return out
+
+
 def prepare_posts(posts: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     df = posts.copy()
     df["ticker"] = df["ticker"].astype(object).where(df["ticker"].notna(), None)
@@ -50,10 +63,10 @@ def prepare_posts(posts: pd.DataFrame, settings: Settings) -> pd.DataFrame:
 
     # spam: empty / link-only / single character posts
     df["is_spam"] = df["text_clean"].str.len() < 2
-    # flooding: one author posting too often on one ticker within an hour
-    hour = df["ts_utc"].dt.floor("h")
-    counts = df.groupby([df["ticker"], df["author_id"].fillna("?"), hour])["post_id"].transform("count")
-    df.loc[(counts > FLOOD_PER_HOUR) & df["author_id"].notna(), "is_spam"] = True
+    # flooding: an author's posts on one ticker in the 60 minutes up to (and including) each post;
+    # only earlier posts are counted, so the flag never depends on the future
+    df = df.sort_values("ts_utc").reset_index(drop=True)
+    df.loc[df["author_id"].notna() & (_trailing_hour_counts(df) > FLOOD_PER_HOUR), "is_spam"] = True
 
     # duplicates (Telegram forwards / reposted flashes): keep the earliest copy per ticker
     df["text_hash"] = df["text_clean"].map(_norm_hash)

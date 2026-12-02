@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12 · `apify-client` · `exa-py` · `yfinance` · `pandas` + `pyarrow` · `transformers` + `torch` (CPU) · `scikit-learn` · `lightgbm` · `plotly` + `jinja2` · `typer` · `pyyaml` · `python-dotenv` · `pytest`
 
-**Spec:** [docs/BRIEF.md](BRIEF.md) · Roadmap: [docs/ROADMAP.md](ROADMAP.md) · Inputs needed from you: [user.md](../user.md)
+**Spec:** [docs/BRIEF.md](BRIEF.md) · Roadmap: [docs/ROADMAP.md](ROADMAP.md)
 
 ---
 

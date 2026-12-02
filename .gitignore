@@ -11,3 +11,4 @@ data/processed/*.parquet
 reports/demo_report.html
 *.docx
 data/demo_processed/
+user.md

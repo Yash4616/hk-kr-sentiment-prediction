@@ -2,7 +2,6 @@
 
 window_days: 10            # social + news look-back
 price_lookback_days: 60    # bars used for technicals and support/resistance
-bar_interval: 60m
 
 apify:
   cheerio_actor: apify/cheerio-scraper        # official Apify actor
@@ -15,6 +14,7 @@ exchanges:
     tz: Asia/Hong_Kong
     currency: HKD
     sessions: [["09:30", "12:00"], ["13:00", "16:00"]]
+    # moomoo (apify/moomoo_page.js) works from a residential IP but returned 0 items from Apify servers
     sources: [lihkg, telegram]
     # general market words used to pick LIHKG threads that discuss HK stocks
     market_words: [港股, 恒指, 恆指, 大市, 牛熊, 窩輪, 輪證, 科指, 恒生, 恆生, 港交所, 國指]
@@ -85,7 +85,7 @@ sources:
   telegram:
     channels:
       # public Chinese-language finance channels with daily HK large-cap coverage
-      HK: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin]
+      HK: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin, AAStocks_news, hket_news, hkej_news]
       # Korean stock research / market-flash channels widely followed by retail investors
       KR: [YeouidoStory2, corevalue, growthresearch, easobi, sejongdata2013, shinhanresearch, jake8lee, eugene2team]
     max_pages_per_channel: 400
@@ -94,6 +94,11 @@ sources:
     max_scrolls: 40
     max_threads: 90
     max_pages_per_thread: 6
+  moomoo:
+    # per-stock community feed on moomoo.com (public JSON, no login); /hant/ = Traditional Chinese text
+    feed_url: https://www.moomoo.com/hant/community/nnq/stock-feedlist2
+    stock_ids: {"0700": "54047868453564", "9988": "78224239372036", "3690": "76364518526570", "1810": "76033806042898", "1211": "51101520889019"}
+    max_pages_per_ticker: 40
   naver:
     page_size: 100
     max_pages_per_ticker: 450
@@ -109,17 +114,15 @@ news:
 
 sentiment:
   social_model: cardiffnlp/twitter-xlm-roberta-base-sentiment
-  news_model: ProsusAI/finbert
   news_models:                       # finance-news models per article language
     en: ProsusAI/finbert
     zh: yiyanghkust/finbert-tone-chinese
     ko: snunlp/KR-FinBert-SC
-  model_weight: 0.6        # fallback blend only; normally the learned combiner (nlp/calibrate.py) is used
+  model_weight: 0.6        # news: finance model vs lexicon blend (social posts use the learned scorer, nlp/calibrate.py)
   max_chars: 240
   batch_size: 64
 
 model:
   min_train_bars: 12       # per ticker, before first walk-forward test point
   embargo_bars: 1
-  holdout_days: 1
   cost_bps: 20

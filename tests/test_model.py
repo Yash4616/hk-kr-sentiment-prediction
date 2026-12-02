@@ -120,3 +120,24 @@ def test_mention_z_baseline_ignores_bars_before_scrape_window():
     # without the window, the 40 empty pre-window bars make every in-window bar look abnormal
     g = social_features(pd.DataFrame({"close_utc": closes}), posts, ["naver", "daum"])
     assert (g["mention_z"].iloc[48:] > 1).all()
+
+
+def test_edge_gate_needs_all_three_checks():
+    from senti.model.train import edge_gate
+    pre = {"ridge_all": 100.0, "random_walk": 110.0}
+    ok = edge_gate(pre, {"stat": -2.5, "p": 0.01}, {"ridge_all": 90.0, "random_walk": 95.0}, "ridge_all")
+    assert ok["passed"]
+    assert not edge_gate(pre, {"stat": -1.0, "p": 0.3}, {"ridge_all": 90.0, "random_walk": 95.0}, "ridge_all")["passed"]
+    assert not edge_gate(pre, {"stat": -2.5, "p": 0.01}, {"ridge_all": 99.0, "random_walk": 95.0}, "ridge_all")["passed"]
+    # momentum beating the random walk does not open positions for a ridge model that did not
+    assert not edge_gate({"ridge_all": 120.0, "momentum": 90.0, "random_walk": 110.0}, {"stat": -2.5, "p": 0.01},
+                         {"ridge_all": 90.0, "random_walk": 95.0}, "ridge_all")["passed"]
+
+
+def test_dm_test_small_sample_correction_and_degenerate_input():
+    from senti.model.train import dm_test
+    rng = np.random.default_rng(0)
+    y = rng.normal(0, 1, 40)
+    out = dm_test(y, y * 0.0 + 0.5, y * 0.0)
+    assert out["stat"] > 0 and 0 <= out["p"] <= 1 and out["n_times"] == 40
+    assert dm_test(y[:2], y[:2], y[:2])["p"] == 1.0

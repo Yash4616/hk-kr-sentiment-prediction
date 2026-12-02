@@ -23,7 +23,7 @@ from senti.nlp.ensemble import score_social
 from senti.nlp.sentiment import cache_from, score_news
 from senti.nlp.textprices import extract_price_mentions
 from senti.nlp.positioning import crowd_positioning
-from senti.signals.dossier import add_touch_probabilities, daily_sigma, direction_vote
+from senti.signals.dossier import add_touch_probabilities, backtest_vote, daily_sigma, direction_vote
 from senti.signals.narrative import narrative_items
 from senti.signals.position import Position, suggest_position
 
@@ -147,9 +147,7 @@ def model(settings: Settings, n_perm: int = 100) -> dict:
             log.warning("%s: only %d rows with a realised target, skipping the model", ex_code, len(d))
             continue
         res, oos = tr.evaluate_exchange(d, ex.tz, int(mcfg["min_train_bars"]), int(mcfg["embargo_bars"]), n_perm)
-        res["daily"] = None
-        # a forecast only earns a position if some learned model beat the random walk out of sample
-        res["validated_edge"] = res["best_model"] != "random_walk"
+        res["daily"] = None          # res["validated_edge"]: see train.edge_gate
         results[ex_code] = res
         best = res["best_learned_model"]
         oos_all.append(oos.assign(model=best, pred_price=oos["c"] * np.exp(oos[best]), actual_price=oos["next_close"]))
@@ -171,9 +169,14 @@ def model(settings: Settings, n_perm: int = 100) -> dict:
             dres, _ = evaluate_daily(f, ex.tz, n_perm=n_perm)
             results[ex_code]["daily"] = dres
             pick = dres.get("model") if dres.get("model") in ("ridge_price", "ridge_all") else "ridge_all"
-            day_preds.append(predict_next_day(f, pick).assign(model=pick))
+            day_preds.append(predict_next_day(f, pick).assign(model=pick, validated_edge=bool(dres.get("validated_edge"))))
+            results[ex_code]["vote_backtest"] = backtest_vote(f, pd.read_parquet(INTERIM / "bars_1d.parquet"))
     if day_preds:
         pd.concat(day_preds, ignore_index=True).to_parquet(INTERIM / "latest_day_predictions.parquet")
+    if not oos_all:
+        log.warning("no exchange had enough rows to model; nothing written")
+        (INTERIM / "model_results.json").write_text(json.dumps(results, default=float, indent=1))
+        return results
     oos_df = pd.concat(oos_all, ignore_index=True)
     oos_df[["exchange", "symbol", "close_utc", "target_close_utc", "actual_price", "pred_price", "model", "is_holdout",
             "y", "random_walk", "momentum", "ridge_price", "ridge_social", "ridge_news", "ridge_all", "lgbm_all", "p_up"]
@@ -191,7 +194,8 @@ def _direction(x: float) -> str:
 def _decayed_mean(ts: pd.Series, val: pd.Series, w: pd.Series, as_of: pd.Timestamp, halflife_h: float = 48) -> float:
     if len(val) == 0:
         return float("nan")
-    age = (as_of - ts).dt.total_seconds() / 3600
+    # items stamped after as_of (date-only news moved to 23:59) count as fresh, never as more than fresh
+    age = ((as_of - ts).dt.total_seconds() / 3600).clip(lower=0)
     ww = w * np.exp(-np.log(2) * age / halflife_h)
     return float((ww * val).sum() / ww.sum()) if ww.sum() > 0 else float("nan")
 
@@ -240,6 +244,10 @@ def snapshot(settings: Settings) -> pd.DataFrame:
             s_ins = float((ins["sent"] * ins["w"]).sum() / ins["w"].sum()) if len(ins) >= 3 else np.nan
             pr = latest.loc[t.symbol] if t.symbol in latest.index else None
             pred_ret = float(pr["pred_ret"]) if pr is not None else 0.0
+            # the forecast is a return from the bar the model last saw (for KR the 15:00 hourly bar,
+            # not the 15:30 closing auction), so the predicted price is built on that bar's close
+            base_c = float(pr["c"]) if pr is not None else price
+            base_ts = pd.Timestamp(pr["close_utc"]) if pr is not None else price_ts
             p_up = float(pr["p_up"]) if pr is not None else 0.5
             validated = bool(pr["validated_edge"]) if pr is not None and "validated_edge" in pr else False
             if validated:
@@ -259,7 +267,8 @@ def snapshot(settings: Settings) -> pd.DataFrame:
                 "bull_ratio": pos / (pos + neg) if pos + neg else np.nan, "direction": _direction(float(score)),
                 "news_count": int(len(n)),
                 "price_time_utc": price_ts.isoformat(),
-                "pred_price": price * np.exp(pred_ret), "pred_ret_pct": pred_ret * 100, "p_up": p_up,
+                "pred_price": base_c * np.exp(pred_ret), "pred_ret_pct": pred_ret * 100, "p_up": p_up,
+                "pred_base_price": base_c, "pred_base_time_utc": base_ts.isoformat(),
                 "pred_model": pr["model"] if pr is not None else None, "validated_edge": validated,
                 "position_side": pos_.side, "position_size_pct": pos_.size_pct, "entry": pos_.entry, "stop": pos_.stop,
                 "target": pos_.target, "rr": pos_.rr, "rationale": pos_.rationale,
@@ -267,18 +276,23 @@ def snapshot(settings: Settings) -> pd.DataFrame:
                 "coverage": "ok" if len(p) >= 20 else "low",
                 "coverage_note": ("few posts from: " + ", ".join(thin)) if thin else "",
             }
-            for src in ("lihkg", "telegram", "naver", "daum"):
+            for src in dict.fromkeys(s_ for e in settings.exchanges.values() for s_ in e.sources):
                 row[f"mentions_{src}"] = int((p["source"] == src).sum()) if src in ex.sources else np.nan
             nd = latest_day.loc[t.symbol] if t.symbol in latest_day.index else None
-            row["pred_day_price"] = price * np.exp(float(nd["pred_ret"])) if nd is not None else np.nan
+            row["pred_day_price"] = float(nd["c"]) * np.exp(float(nd["pred_ret"])) if nd is not None else np.nan
             row["pred_day_ret_pct"] = float(nd["pred_ret"]) * 100 if nd is not None else np.nan
             c5 = d1["c"].to_numpy(dtype=float)
             ret5 = float(np.log(price / c5[-6])) if len(c5) >= 6 else np.nan
+            excluded = {}
+            if not validated:
+                excluded["Next-hour model"] = "no validated edge"
+            if nd is None or not bool(nd.get("validated_edge", False)):
+                excluded["Next-session model"] = "no validated edge"
             label, votes, detail = direction_vote({
                 "Social mood": s_soc, "Mood trend, 24h": row["sent_delta_24h"], "News tone": s_news,
                 "Crowd buy/sell intent": crowd_pos["net_intent"], "Next-hour model": pred_ret,
                 "Next-session model": float(nd["pred_ret"]) if nd is not None else np.nan, "Price trend, 5 sessions": ret5,
-            })
+            }, excluded)
             row.update({
                 "sentiment_label": row["direction"], "direction": label, "direction_detail": detail,
                 "direction_votes": json.dumps(votes), "daily_sigma_pct": sigma * 100,
@@ -321,22 +335,26 @@ def _current_price(d1: pd.DataFrame, h1: pd.DataFrame) -> tuple[float, pd.Timest
 
 
 def _log_live(snap: pd.DataFrame, latest: pd.DataFrame, as_of: pd.Timestamp) -> None:
-    """Append this run's n+1 forecasts to the live log. The base is the latest known close; the target is
-    the next 60m bar that closes after it."""
+    """Append this run's n+1 forecasts to the live log. The base is the bar the model forecast from
+    (its close and time); the target is the next 60m bar that closes after it. A re-run on the same
+    base bar replaces the earlier entry, so the log always holds the forecast the report shows."""
     rows = []
     for r in snap.itertuples():
         if r.symbol not in latest.index:
             continue
         rows.append({
             "made_at_utc": pd.Timestamp.now(tz="UTC").isoformat(), "exchange": r.exchange, "symbol": r.symbol,
-            "as_of_close_utc": pd.Timestamp(r.price_time_utc).isoformat(), "target_close_utc": "",
-            "last_price": float(r.price), "pred_price": float(r.pred_price), "pred_ret_pct": float(r.pred_ret_pct),
+            "as_of_close_utc": pd.Timestamp(r.pred_base_time_utc).isoformat(), "target_close_utc": "",
+            "last_price": float(r.pred_base_price), "pred_price": float(r.pred_price), "pred_ret_pct": float(r.pred_ret_pct),
             "p_up": float(r.p_up), "actual_price": np.nan, "abs_err": np.nan, "dir_hit": np.nan,
         })
     new = pd.DataFrame(rows)
     if LIVE_FILE.exists():
         old = pd.read_csv(LIVE_FILE, dtype=LIVE_DTYPES)
-        new = pd.concat([old, new]).drop_duplicates(["symbol", "as_of_close_utc"], keep="first")
+        scored = old[old["actual_price"].notna() & (old["actual_price"].astype(str) != "")]
+        open_old = old.drop(scored.index)
+        merged = pd.concat([open_old, new]).drop_duplicates(["symbol", "as_of_close_utc"], keep="last")
+        new = pd.concat([scored, merged])
     new.to_csv(LIVE_FILE, index=False)
 
 
@@ -375,8 +393,9 @@ def check(settings: Settings) -> pd.DataFrame:
         live.loc[i, "target_close_utc"] = nxt["close_utc"].isoformat()
         live.loc[i, "actual_price"] = float(nxt["c"])
         live.loc[i, "abs_err"] = abs(float(nxt["c"]) - r["pred_price"])
-        actual_up = float(nxt["c"]) > r["last_price"]
-        live.loc[i, "dir_hit"] = float((r["pred_price"] > r["last_price"]) == actual_up)
+        move, called = float(nxt["c"]) - r["last_price"], r["pred_price"] - r["last_price"]
+        # as in the backtest metrics, a zero move (or a zero forecast) is neither a hit nor a miss
+        live.loc[i, "dir_hit"] = float(np.sign(move) == np.sign(called)) if move != 0 and called != 0 else np.nan
     live.to_csv(LIVE_FILE, index=False)
     return live
 

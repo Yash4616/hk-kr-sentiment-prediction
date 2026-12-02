@@ -81,8 +81,10 @@ def test_weak_supervision_learns_context():
     texts = pd.Series(pos + neg + neu)
     lex = np.array([1.0] * 200 + [-1.0] * 200 + [0.0] * 200)
     hits = np.array([2] * 400 + [0] * 200)
-    vec, clf, n = train_silver(texts, lex, hits)
-    assert n == 600
+    vec, clf, n, oof = train_silver(texts, lex, hits)
+    assert n == 600 and len(oof) == 600
+    # training posts get out-of-fold scores, still on the right side
+    assert oof[pos[0]] > 0 > oof[neg[0]]
     s = silver_score(vec, clf, pd.Series(["반도체 호황", "공매도 폭탄"]))    # no lexicon words: context only
     assert s[0] > 0 > s[1]
 
@@ -98,3 +100,40 @@ def test_narrative_items_cover_brief_fields():
     items = dict(narrative_items(r, sup, res, 10))
     assert set(items) == {"Buzz", "Mood", "Positioning", "Crowd cost", "Levels", "Direction", "Forecast"}
     assert "under water" in items["Crowd cost"] and "divergence" in items["Mood"] and "not traded" in items["Forecast"]
+
+
+def test_vote_folds_same_post_signals_and_skips_unvalidated_models():
+    from senti.signals.dossier import direction_vote
+    # three readings of the same chatter are one group vote: not enough for a call on their own
+    label, votes, detail = direction_vote({"Social mood": 0.4, "Mood trend, 24h": 0.2, "Crowd buy/sell intent": 0.5})
+    assert label == "Neutral" and "1 bullish" in detail
+    # an unvalidated model is listed but not counted
+    label, votes, detail = direction_vote({"Social mood": 0.4, "News tone": 0.3, "Next-hour model": -0.01},
+                                          {"Next-hour model": "no validated edge"})
+    assert label == "Bullish" and [v["counted"] for v in votes if v["signal"] == "Next-hour model"] == [False]
+    assert "not counted" in detail
+
+
+def test_vote_backtest_scores_next_day_calls():
+    from senti.signals.dossier import backtest_vote
+    days = pd.date_range("2026-11-10T08:00Z", periods=12, freq="D")
+    bars = pd.DataFrame({"symbol": "A", "close_utc": days, "c": 100 * np.exp(0.01 * np.arange(12))})
+    f = bars.iloc[6:11].assign(sent_ew_3d=0.3, news_sent=0.2, mentions=5.0, y=0.01)
+    res = backtest_vote(f, bars)
+    assert res["n_calls"] == 5 and res["hit_rate"] == 1.0 and res["n_days"] == 5
+
+
+def test_select_picks_best_scorer_and_prefers_combiner_on_ties():
+    assert cb.select({"acc_combiner_cv": 0.60, "acc_weak_supervision": 0.65, "acc_lexicon": 0.5}) == "weak_supervision"
+    assert cb.select({"acc_combiner_cv": 0.65, "acc_weak_supervision": 0.65}) == "combiner"
+
+
+def test_cross_validate_population_weights():
+    rng = np.random.default_rng(1)
+    n = 120
+    comp = pd.DataFrame({"m_social": rng.normal(0, 1, n), "m_lang": rng.normal(0, 1, n), "sent_lexicon": rng.normal(0, 1, n),
+                         "lex_hits": 1, "lang": "zh"})
+    y = np.where(comp["m_lang"] > 0.1, 1, np.where(comp["m_lang"] < -0.1, -1, 0))
+    w = np.r_[np.ones(60), np.zeros(60)]
+    out = cb.cross_validate(comp, y, pd.Series(["HK"] * n), n_repeats=2, weights=w)
+    assert out["HK"]["acc_weak_supervision"] == 1.0 and out["HK"]["acc_weighted"]["weak_supervision"] == 1.0

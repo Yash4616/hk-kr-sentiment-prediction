@@ -33,7 +33,7 @@ def _frame(n: int = 240, n_sym: int = 5, seed: int = 0, sent_leads: int = 0, pri
         c = 100 * np.exp(np.cumsum(0.002 * ret))
         rows.append(pd.DataFrame({
             "symbol": f"S{i}", "exchange": ex, "close_utc": times, "c": c, "ret_1": 0.002 * ret,
-            "sent_decay": np.cumsum(ds), "sent_decay_src1": np.cumsum(ds1), "sent_decay_src2": np.cumsum(ds2),
+            "sent_decay": np.cumsum(ds), "sent_decay_lihkg": np.cumsum(ds1), "sent_decay_telegram": np.cumsum(ds2), "mentions_lihkg": 3.0, "mentions_telegram": 2.0,
             "news_sent_decay": np.cumsum(news), "mentions": 5.0, "mention_z": 0.0, "sent_bar": 0.1,
         }))
     return pd.concat(rows, ignore_index=True)
@@ -71,7 +71,7 @@ def test_bootstrap_band_is_positive_finite_and_the_noise_band_uses_bar_times():
     f = _frame(n=120)
     res = ll.lead_lag(f, "HK", ["lihkg", "telegram"], START, n_boot=200)
     assert res["n_times"] == 120                      # bar times, not 5 * 120 rows
-    assert res["band"] == pytest.approx(1.96 / math.sqrt(120))
+    assert res["band"] == pytest.approx(ll.sidak_band(120, len(ll.LAGS))) and res["band"] > 1.96 / math.sqrt(120)
     assert math.isfinite(res["bootstrap95"]) and res["bootstrap95"] > 0
     assert res["bootstrap95"] < 0.5                   # pure noise stays small
     assert all(math.isfinite(v) and v > 0 for v in res["bootstrap95_by_series"].values())
@@ -98,12 +98,12 @@ def test_circular_shift_null_changes_with_seed_but_not_shape():
 
 def test_constant_series_and_empty_exchange_do_not_crash():
     f = _frame(n=60)
-    f.loc[f.symbol == "S0", "sent_decay_src1"] = 0.0
+    f.loc[f.symbol == "S0", "sent_decay_lihkg"] = 0.0
     res = ll.lead_lag(f, "HK", ["lihkg", "telegram"], START, n_boot=10)
     assert len(res["series"]["lihkg"]) == len(ll.LAGS)
     empty = ll.lead_lag(f, "KR", ["naver", "daum"], START, n_boot=10)
     assert empty["n_times"] == 0 and "Not enough" in empty["verdict"]
-    assert set(empty["series"]) == {"social", "naver", "daum", "news"}
+    assert set(empty["series"]) == {"social", "news"}      # sources with no in-window posts get no series
 
 
 def test_verdict_wording():

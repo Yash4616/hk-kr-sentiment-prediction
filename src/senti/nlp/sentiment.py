@@ -86,13 +86,6 @@ def score_frame(df: pd.DataFrame, text_col: str, lang_col: str, model_name: str 
     return df
 
 
-def score_posts(posts: pd.DataFrame, cfg: dict, use_model: bool = True, cache: dict | None = None) -> pd.DataFrame:
-    return score_frame(
-        posts, "text_clean", "lang", cfg["social_model"] if use_model else None,
-        float(cfg["model_weight"]), int(cfg.get("max_chars", 400)), int(cfg.get("batch_size", 32)), cache,
-    )
-
-
 def cache_from(scored: pd.DataFrame, max_chars: int) -> dict[str, tuple[float, float]]:
     """Model scores of an earlier scoring run, keyed like ``model_scores`` keys its texts."""
     ok = scored.dropna(subset=["sent_model"])
@@ -106,7 +99,7 @@ def score_news(news: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.Data
     news = news.copy()
     news["text_for_sent"] = (news["title"].fillna("") + ". " + news["text"].fillna("").str[:300]).str.strip()
     parts = []
-    news_models = cfg.get("news_models", {"en": cfg.get("news_model")})
+    news_models = cfg["news_models"]
     for lang, grp in news.groupby("lang"):
         model = None
         if use_model:

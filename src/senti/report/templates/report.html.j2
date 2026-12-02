@@ -37,7 +37,8 @@
   --src-telegram: #f2a600;
   --src-naver: #6a4ce2;
   --src-daum: #ee7fac;
-  --src-blind: #7c8a99;
+  --src-blind: #1f9d8f;
+  --src-moomoo: #2f9e44;
   --src-news: #6f7c8b;
 
   --rail: #b7c4d6;
@@ -67,7 +68,8 @@
     --src-lihkg: #338ced;
     --src-naver: #9887ef;
     --src-daum: #e24d8b;
-    --src-blind: #9aa8b6;
+    --src-blind: #3bb5a6;
+    --src-moomoo: #51c26a;
     --rail: #3a4757;
     --heat-mid: #2a323b;
     --code-bg: #e8edf2;
@@ -262,6 +264,7 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; }
 .votes li span { display: inline-block; width: 1.3em; }
 .votes li.bull span, .crowd dd.bull { color: var(--bull); }
 .votes li.bear span, .crowd dd.bear { color: var(--bear); }
+.votes li.off { opacity: .5; }
 .crowd dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; margin: 6px 0 0; font-size: 13px; }
 .crowd dt small { display: block; color: var(--ink-3, var(--ink-2)); font-size: 11.5px; }
 .crowd dd { margin: 0; text-align: right; font-weight: 600; }
@@ -630,8 +633,8 @@ footer p { max-width: 90ch; }
             {% if r.votes %}
             <section class="votes" aria-label="Direction vote">
               <h5>Direction vote: {{ r.direction }}</h5>
-              <ul>{% for v in r.votes %}<li class="{{ v.cls }}"><span>{{ v.glyph }}</span>{{ v.signal }}</li>{% endfor %}</ul>
-              <p class="sm">{{ r.dir_detail }}{% if r.sent_label %}; sentiment alone reads {{ r.sent_label | lower }}{% endif %}.</p>
+              <ul>{% for v in r.votes %}<li class="{{ v.cls }}"{% if v.title %} title="{{ v.title }}"{% endif %}><span>{{ v.glyph }}</span>{{ v.signal }}{% if not v.counted %} <em class="sm">(not counted)</em>{% endif %}</li>{% endfor %}</ul>
+              <p class="sm">{{ r.dir_detail }}{% if r.sent_label %}; sentiment alone reads {{ r.sent_label | lower }}{% endif %}.{% if r.vote_bt %} {{ r.vote_bt }}{% endif %}</p>
             </section>
             {% endif %}
             {% if r.crowd %}
@@ -774,7 +777,7 @@ footer p { max-width: 90ch; }
         <div class="surface fig-card">
           <h4>Hold-out day, scored once</h4>
           {% if v.holdout %}
-          <p class="cap">{{ v.holdout.model }} on the last trading day, which no model saw during training or tuning.</p>
+          <p class="cap">{{ v.holdout.model }} on the last trading day, which was not used to choose the model (walk-forward refits use its earlier bars, as live).</p>
           <div class="tiles">
             <div class="tile"><div class="k">MAE (bp)</div><div class="v">{{ v.holdout.mae }}</div></div>
             <div class="tile"><div class="k">RMSE (bp)</div><div class="v">{{ v.holdout.rmse }}</div></div>
@@ -836,6 +839,7 @@ footer p { max-width: 90ch; }
           {% for b in s.bars %}
           <div class="acc-row{{ ' best' if b.best else '' }}"><span>{{ b.label }}</span><span class="trk" role="img" aria-label="{{ b.label }} accuracy {{ b.txt }}"><i style="width: {{ '%.1f' | format(b.pct) }}%"></i></span><span class="v">{{ b.txt }}</span></div>
           {% endfor %}
+          {% if s.note %}<p class="sm" style="margin-top: 8px">{{ s.note }}</p>{% endif %}
           {% else %}<p class="notice">No hand-labelled accuracy check was recorded for this exchange.</p>{% endif %}
         </div>
         {% endfor %}
@@ -946,19 +950,19 @@ footer p { max-width: 90ch; }
     </div>
     <div class="prose">
       <h3>Sources</h3>
-      <p>Hong Kong posts come from LIHKG and Telegram. Korean posts come from the Naver Finance discussion boards and Daum Finance. Both are collected for the last 10 days. News headlines for each ticker are fetched with Exa. Posts are matched to tickers by name, alias and code, with ambiguous short aliases required to appear next to a finance word.</p>
+      <p>Hong Kong posts come from LIHKG and Hong Kong finance Telegram channels. Korean posts come from the Naver Finance and Daum Finance discussion boards, Korean market Telegram channels and Blind company boards (where authors are verified employees, which marks insider posts). All are collected for the last 10 days. News headlines for each ticker are fetched with Exa. Posts are matched to tickers by name, alias and code, with ambiguous short aliases required to appear next to a finance word.</p>
 
       <h3>Time alignment</h3>
       <p>All timestamps are converted to UTC. A post or headline belongs to the first hourly bar that closes after it was written, so chatter made at lunch, after the close or at the weekend rolls forward into the next session and is never attached to a bar whose close was already known.</p>
 
       <h3>Sentiment</h3>
-      <p>Each text is scored from &minus;1 to +1 by a finance language model for its language together with a slang lexicon, then combined as an ensemble. Posts are weighted by engagement (likes, reposts and views). Follower counts exist only for Telegram channels, so the Naver, Daum and LIHKG weights use engagement alone. The headline score blends social and news sentiment, and a ticker with very few posts is labelled low coverage instead of being shown as neutral.</p>
+      <p>Each post gets three scores from &minus;1 to +1: a multilingual social-media sentiment model, a slang lexicon (Cantonese, Mandarin, Korean and English trading slang), and a character n-gram classifier trained on the scraped posts with lexicon-derived labels (weak supervision). A logistic-regression combiner is fitted on hand-labelled posts and cross-validated; per exchange the scorer actually used is whichever of the combiner and the single scores is most accurate on those labels. News headlines are scored by a finance model for their language (English, Chinese or Korean). Posts are weighted by engagement (likes, reposts and views). Follower counts exist only for Telegram channels, so the Naver, Daum and LIHKG weights use engagement alone. The headline score blends social and news sentiment, and a ticker with very few posts is labelled low coverage instead of being shown as neutral.</p>
 
       <h3>Forecast and validation</h3>
-      <p>The target is the close of the next 60-minute bar. Models are fitted on an expanding window and tested one bar at a time (walk-forward), with a one-bar embargo between training and test so that overlapping information cannot leak. Hyperparameters are tuned inside the training folds only. The last trading day is a hold-out that is touched once. Baselines are a random walk and a momentum rule, and an ablation shows how much the social and news inputs add. A Diebold-Mariano test and a permutation test with shuffled sentiment say whether the gain over the random walk could be chance.</p>
+      <p>The target is the close of the next 60-minute bar. Models are fitted on an expanding window and tested one bar at a time (walk-forward), with a one-bar embargo between training and test so that overlapping information cannot leak. Hyperparameters are tuned inside the training folds only. The last trading day is a hold-out: it is never used to choose the model, and it is scored once (the walk-forward refits still use its earlier bars, as a live system would). Baselines are a random walk and a momentum rule, and an ablation shows how much the social and news inputs add. A Diebold-Mariano test and a permutation test with shuffled sentiment say whether the gain over the random walk could be chance.</p>
 
       <h3>Positions and levels</h3>
-      <p>The suggested position combines the sentiment direction with the forecast probability, sized by confidence and stopped at the nearest level. Support and resistance come from several sources: pivots, swing highs and lows, volume clusters, round numbers, price levels the crowd mentions, and an ATR band. Stronger levels are drawn thicker and more opaque.</p>
+      <p>A position is only suggested when the forecast model passes the edge test (it beat the random walk before the hold-out, significantly on a Diebold-Mariano test, and did not lose on the hold-out day); otherwise the ticker is Flat and the forecast is only logged for the live check. When enabled, the position combines the sentiment direction with the forecast probability, sized by confidence and stopped at the nearest level. Support and resistance come from several sources: pivots, swing highs and lows, volume clusters, round numbers, price levels the crowd mentions, and an ATR band. Stronger levels are drawn thicker and more opaque.</p>
 
       <h3>Limitations</h3>
       <ul>

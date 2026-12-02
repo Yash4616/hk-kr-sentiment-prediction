@@ -29,6 +29,13 @@ async function pageFunction(context) {
     const oldest = posts.length ? posts[posts.length - 1].writtenAt : null;
     const lastId = posts.length ? parseInt(posts[posts.length - 1].id, 10) : null;
     const depth = ud.depth || 0;
+    // This page was only requested because the previous one was still inside the window and returned
+    // a lastOffset, so an empty page means a block / API hiccup, not the end of the board: fail the
+    // request so Apify retries it and records the failure instead of silently truncating the chain.
+    if (depth > 0 && posts.length === 0) {
+        throw new Error(`naver ${ud.symbol}: depth=${depth} page returned no posts although the previous page `
+            + `was still inside the window (blocked or truncated): ${request.url}`);
+    }
     // optional id boundary so several chains can cover disjoint id ranges in parallel
     const aboveStop = !ud.stopBelowId || (lastId && lastId > ud.stopBelowId);
     if (res.lastOffset && oldest && oldest >= ud.minLocal && depth < ud.maxPages && aboveStop) {

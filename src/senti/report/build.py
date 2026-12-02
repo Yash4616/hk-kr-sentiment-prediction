@@ -38,7 +38,7 @@ EXCHANGES: dict[str, dict[str, Any]] = {
         venue="HKEX",
         tz="HKT",
         offset=8,
-        sources=["lihkg", "telegram"],
+        sources=["lihkg", "telegram", "moomoo"],
         currency="HKD",
     ),
     "KR": dict(
@@ -50,7 +50,7 @@ EXCHANGES: dict[str, dict[str, Any]] = {
         currency="KRW",
     ),
 }
-SOURCE_LABEL = {"lihkg": "LIHKG", "telegram": "Telegram", "naver": "Naver", "daum": "Daum", "blind": "Blind", "news": "News"}
+SOURCE_LABEL = {"lihkg": "LIHKG", "telegram": "Telegram", "naver": "Naver", "daum": "Daum", "blind": "Blind", "moomoo": "Moomoo", "news": "News"}
 MODEL_ORDER = ["random_walk", "momentum", "ridge_price", "ridge_all", "lgbm_all"]
 MODEL_LABEL = {
     "random_walk": "Random walk",
@@ -387,7 +387,7 @@ def _bubble_fig(rows: list[dict]) -> go.Figure:
     use_log = bool(pos.size) and float(pos.max() / pos.min()) > 25
     sizeref = 2.0 * max(m24.max(), 1.0) / (46.0**2)
     for direction, colour in (("Bullish", C_BULL), ("Neutral", C_NEUTRAL), ("Bearish", C_BEAR)):
-        pts = [r for r in rows if r["direction"] == direction and math.isfinite(r["sent_score"])]
+        pts = [r for r in rows if r.get("sent_dir", r["direction"]) == direction and math.isfinite(r["sent_score"])]
         if not pts:
             continue
         fig.add_trace(
@@ -665,7 +665,7 @@ def _oos_frame(d: Data, ex: str, best: str) -> pd.DataFrame:
     o["pred_ret"] = (o["pred_price"] / o["last_close"] - 1) * 100
     o["act_ret"] = (o["actual_price"] / o["last_close"] - 1) * 100
     s_p, s_a = np.sign(o["pred_ret"]), np.sign(o["act_ret"])
-    o["hit"] = np.where(o["pred_ret"].isna() | o["act_ret"].isna() | (s_p == 0), np.nan, (s_p == s_a).astype(float))
+    o["hit"] = np.where(o["pred_ret"].isna() | o["act_ret"].isna() | (s_p == 0) | (s_a == 0), np.nan, (s_p == s_a).astype(float))
     return o.sort_values("target_close_utc") if "target_close_utc" in o.columns else o
 
 
@@ -850,6 +850,9 @@ def _board_rows(d: Data, ex: str) -> list[dict]:
         if direction not in ("Bullish", "Bearish", "Neutral"):
             direction = "Neutral"
         score = _f(r["sent_score"])
+        sent_dir = str(r.get("sentiment_label") or "")
+        if sent_dir not in ("Bullish", "Bearish", "Neutral"):
+            sent_dir = "Bullish" if score > 0.05 else "Bearish" if score < -0.05 else "Neutral"
         mentions = int(_f(r["mentions"], 0))
         parts = {s: max(_f(r.get(f"mentions_{s}"), 0.0), 0.0) for s in srcs}
         total = sum(parts.values())
@@ -876,7 +879,7 @@ def _board_rows(d: Data, ex: str) -> list[dict]:
                 chg_glyph=_move_glyph(chg),
                 mentions=mentions, mentions_txt=fmt_int(mentions), mentions_24h=int(_f(r["mentions_24h"], 0)), m24_txt=fmt_int(r["mentions_24h"]),
                 bar_pct=mentions / top_mentions * 100, mix=mix, mix_total=int(total),
-                sent_score=score, sent_txt=fmt_num(score, 2, sign=True), sent_cls=_cls(direction), tint=_tint(score),
+                sent_score=score, sent_txt=fmt_num(score, 2, sign=True), sent_cls=_cls(sent_dir), sent_dir=sent_dir, tint=_tint(score),
                 sent_social=fmt_num(r["sent_social"], 2, sign=True), sent_news=fmt_num(r["sent_news"], 2, sign=True),
                 delta24=fmt_num(r["sent_delta_24h"], 2, sign=True), delta_cls=_sign_cls(_f(r["sent_delta_24h"])),
                 gauge=max(-1.0, min(1.0, score / SCORE_SCALE)) * 50 if math.isfinite(score) else 0.0,
@@ -895,6 +898,7 @@ def _board_rows(d: Data, ex: str) -> list[dict]:
                 supports=supports, resistances=resist, s1=lvl_txt(supports), r1=lvl_txt(resist),
                 low=low, news_count=int(_f(r["news_count"], 0)),
                 dir_detail=str(r.get("direction_detail") or ""), votes=_votes(r.get("direction_votes")),
+                vote_bt=_vote_bt_txt(d.metrics.get(ex)),
                 sent_label=str(r.get("sentiment_label") or ""),
                 crowd=_crowd_ctx(r, currency),
             )
@@ -966,14 +970,24 @@ def _validation_ex(d: Data, ex: str, figs: Figs, symbols: list[str]) -> dict:
     fig = _ablation_fig(abl)
     out["ablation_fig"] = figs.add(f"fig-abl-{ex}", fig, 230, f"{ex} ablation: MAE and hit rate by feature set") if fig else None
     # DM test
+    edge = m.get("edge") if isinstance(m.get("edge"), dict) else None
+    if edge and out.get("verdict"):
+        failed = [lab for k, lab in (("beats_rw_pre_holdout", "beat the random walk before the hold-out"),
+                                     ("dm_significant", "be significantly better on the Diebold-Mariano test"),
+                                     ("holdout_not_worse", "hold up on the hold-out day")) if not edge.get(k)]
+        out["verdict"] += (" It passes the edge test, so positions are enabled." if edge.get("passed") else
+                           f" Positions stay flat: to trade, {MODEL_LABEL.get(edge.get('model'), edge.get('model'))} would have to "
+                           + ", ".join(failed) + ".")
     dm = m.get("dm_test") if isinstance(m.get("dm_test"), dict) else None
     if dm and _ok(dm.get("p")):
         sig = _f(dm["p"]) < 0.05
+        worse = _f(dm.get("stat")) > 0
         out["dm"] = dict(
             model=MODEL_LABEL.get(dm.get("model"), dm.get("model")), vs=MODEL_LABEL.get(dm.get("vs"), dm.get("vs")),
             stat=fmt_num(dm.get("stat"), 2, sign=True), p=fmt_p(dm.get("p")), sig=sig,
             text=(
-                "The two forecasts differ significantly in squared error at the 5% level."
+                ("The model's squared errors are significantly LARGER than the random walk's at the 5% level: it is worse, not better."
+                 if worse else "The model's squared errors are significantly smaller than the random walk's at the 5% level.")
                 if sig else
                 "The difference is not significant at the 5% level, so on this sample the model cannot be told apart from a random walk."
             ),
@@ -1066,9 +1080,20 @@ def _sentiment_check(d: Data) -> list[dict]:
         if not any(k in s for k, _ in keys):     # older report format
             keys = (("acc_lexicon", "Lexicon"), ("acc_model", "Transformer model"), ("acc_ensemble", "Ensemble"))
         vals = {k: _f(s.get(k)) for k, _ in keys}
+        sel = str(s.get("selected") or "")
+        sel_lab = {"combiner": "the combiner", "weak_supervision": "the weak-supervision classifier", "lexicon": "the slang lexicon",
+                   "model_multilingual": "the multilingual model"}.get(sel, "")
+        wacc = s.get("acc_weighted") if isinstance(s.get("acc_weighted"), dict) else {}
+        share = _f(s.get("labelled_source_share"))
+        note = []
+        if sel_lab:
+            note.append(f"Scorer used: {sel_lab}, the most accurate on these labels.")
+        if sel in wacc:
+            note.append(f"Re-weighted to the scored mix of sources it is {fmt_pct(wacc[sel], 1, scale=100.0)}"
+                        + (f"; the labelled sources cover {fmt_pct(share, 0, scale=100.0)} of the scored posts." if math.isfinite(share) else "."))
         out.append(
             dict(
-                ex=ex, label=EXCHANGES[ex]["label"], has=True, n=fmt_int(s.get("n")),
+                ex=ex, label=EXCHANGES[ex]["label"], has=True, n=fmt_int(s.get("n")), note=" ".join(note),
                 bars=[
                     dict(label=lab, txt=fmt_pct(vals[k], 1, scale=100.0), pct=(vals[k] * 100 if math.isfinite(vals[k]) else 0.0), best=(math.isfinite(vals[k]) and vals[k] == max(v for v in vals.values() if math.isfinite(v))))
                     for k, lab in keys
@@ -1103,6 +1128,19 @@ def _readout(raw) -> list[dict]:
     return [dict(k=str(k), v=str(v)) for k, v in items] if isinstance(items, list) else []
 
 
+def _vote_bt_txt(m) -> str:
+    """One sentence on how the vote did when replayed over past days of the window."""
+    bt = m.get("vote_backtest") if isinstance(m, dict) and isinstance(m.get("vote_backtest"), dict) else None
+    if not bt:
+        return ""
+    n = int(_f(bt.get("n_calls"), 0))
+    if n == 0:
+        return "Replayed over the window, the vote made no directional call on past days."
+    return (f"Replayed over the window on its social, news and trend signals, the vote's next-session calls were right "
+            f"{fmt_pct(bt.get('hit_rate'), 0, scale=100.0)} of the time ({n} calls over {int(_f(bt.get('n_days'), 0))} days, "
+            f"p = {fmt_p(bt.get('p'))} against a coin flip).")
+
+
 def _votes(raw) -> list[dict]:
     try:
         vs = json.loads(raw) if isinstance(raw, str) else []
@@ -1111,8 +1149,10 @@ def _votes(raw) -> list[dict]:
     out = []
     for v in vs if isinstance(vs, list) else []:
         vote = int(v.get("vote", 0))
-        out.append(dict(signal=str(v.get("signal", "")), cls={1: "bull", -1: "bear"}.get(vote, "neu"),
-                        glyph={1: "▲", -1: "▼"}.get(vote, "●")))
+        counted = bool(v.get("counted", True))
+        out.append(dict(signal=str(v.get("signal", "")), cls={1: "bull", -1: "bear"}.get(vote, "neu") + ("" if counted else " off"),
+                        glyph={1: "▲", -1: "▼"}.get(vote, "●"), counted=counted,
+                        title=("" if counted else f"not counted: {v.get('reason', '')}")))
     return out
 
 
@@ -1213,13 +1253,14 @@ def _takeaways(boards: dict[str, list[dict]], val: dict[str, dict]) -> list[dict
         scored = [r for r in rows if math.isfinite(r["sent_score"])]
         bull = max(scored, key=lambda r: r["sent_score"]) if scored else None
         bear = min(scored, key=lambda r: r["sent_score"]) if scored else None
-        up = sum(1 for r in rows if math.isfinite(r["p_up"]) and r["p_up"] > 0.5)
+        up = sum(1 for r in rows if math.isfinite(r["pred_ret"]) and r["pred_ret"] > 0)
         lines = [
-            f"{lead['name']} draws the most chatter: {lead['mentions_txt']} posts, {lead['mentions'] / total:.0%} of the five-stock total, and its sentiment reads {lead['direction'].lower()} ({lead['sent_txt']})."
+            f"{lead['name']} draws the most chatter: {lead['mentions_txt']} posts, {lead['mentions'] / total:.0%} of the five-stock total, and its sentiment reads {lead.get('sent_dir', lead['direction']).lower()} ({lead['sent_txt']})."
         ]
         if bull and bear and bull is not bear:
             lines.append(f"Most bullish: {bull['name']} ({bull['sent_txt']}). Most bearish: {bear['name']} ({bear['sent_txt']}).")
-        lines.append(f"The next-bar forecast leans up for {up} of {len(rows)} tickers.")
+        lines.append(f"The next-bar return forecast is positive for {up} of {len(rows)} tickers; "
+                     "it is logged for the live check and only traded when the model passes the edge test.")
         out.append(dict(title=f"{EXCHANGES[ex]['label']}", ex=ex, lines=lines))
     verdicts = [v["verdict"] for v in val.values() if v.get("verdict")]
     if verdicts:
@@ -1235,7 +1276,7 @@ def _takeaways(boards: dict[str, list[dict]], val: dict[str, dict]) -> list[dict
 # ---------------------------------------------------------------------------------------
 C_ACCENT = "#1757ac"
 SRC_COLOR = {  # the same hues as the source chips in the page header
-    "lihkg": "#257de0", "telegram": "#f2a600", "naver": "#6a4ce2", "daum": "#ee7fac", "blind": "#1f9d8f", "news": "#6f7c8b",
+    "lihkg": "#257de0", "telegram": "#f2a600", "naver": "#6a4ce2", "daum": "#ee7fac", "blind": "#1f9d8f", "moomoo": "#2f9e44", "news": "#6f7c8b",
 }
 _MINUS_RE = re.compile(r"(?<![\w.])-(?=\d)")
 
@@ -1467,6 +1508,11 @@ def build_report(processed_dir: Path, out_path: Path) -> Path:
     processed_dir, out_path = Path(processed_dir), Path(out_path)
     d = _load(processed_dir)
     figs = Figs()
+    raw_cov = d.metrics.get("coverage") if isinstance(d.metrics.get("coverage"), dict) else {}
+    for ex in EXCHANGES:
+        run_srcs = [s for s in (raw_cov.get(ex) or {}) if s != "news" and s in SOURCE_LABEL]
+        if run_srcs:
+            EXCHANGES[ex]["sources"] = run_srcs
 
     as_of = _utc(d.metrics.get("as_of"))
     if as_of is None and not d.bars.empty and "close_utc" in d.bars.columns:

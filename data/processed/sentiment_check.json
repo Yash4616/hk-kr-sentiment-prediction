@@ -1,25 +1,41 @@
 {
  "HK": {
   "n": 112,
-  "acc_combiner_cv": 0.6446428571428572,
+  "acc_combiner_cv": 0.6491071428571429,
   "acc_majority": 0.4107142857142857,
   "acc_model_multilingual": 0.45535714285714285,
-  "acc_weak_supervision": 0.6517857142857143,
+  "acc_weak_supervision": 0.6339285714285714,
   "acc_lexicon": 0.6428571428571429,
-  "weak_supervision_train_n": 8242
+  "acc_weighted": {
+   "combiner": 0.6392271353385048,
+   "model_multilingual": 0.43314627324159993,
+   "weak_supervision": 0.6362262475956966,
+   "lexicon": 0.6581749839713105
+  },
+  "weak_supervision_train_n": 12638,
+  "selected": "combiner",
+  "labelled_source_share": 1.0
  },
  "KR": {
   "n": 147,
-  "acc_combiner_cv": 0.5465986394557822,
+  "acc_combiner_cv": 0.5547619047619048,
   "acc_majority": 0.38095238095238093,
   "acc_model_multilingual": 0.5374149659863946,
-  "acc_weak_supervision": 0.5578231292517006,
+  "acc_weak_supervision": 0.564625850340136,
   "acc_lexicon": 0.5170068027210885,
-  "weak_supervision_train_n": 50121
+  "acc_weighted": {
+   "combiner": 0.5149754752391479,
+   "model_multilingual": 0.554362284113111,
+   "weak_supervision": 0.5276721313923503,
+   "lexicon": 0.4732007385379517
+  },
+  "weak_supervision_train_n": 50929,
+  "selected": "weak_supervision",
+  "labelled_source_share": 0.9945969972342947
  },
  "all": {
   "n": 259,
-  "acc_combiner_cv": 0.588996138996139,
+  "acc_combiner_cv": 0.5955598455598455,
   "acc_majority": 0.37065637065637064
  }
 }

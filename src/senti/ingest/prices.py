@@ -82,6 +82,13 @@ def fetch_bars(
     now = pd.Timestamp.now(tz="UTC") if now_utc is None else pd.Timestamp(now_utc)
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
 
+    # Yahoo's period is counted back from today: when rebuilding an older as_of, reach back further so
+    # the same lookback before as_of is still covered (rows after as_of are cut below)
+    lag_days = max(0, (pd.Timestamp.now(tz="UTC") - now).days)
+    if lag_days:
+        lookback_days += lag_days
+        if interval == "60m" and lookback_days > 729:
+            log.warning("as_of is %d days old: Yahoo keeps only ~730 days of 60m bars", lag_days)
     frames: list[pd.DataFrame] = []
     for exchange in settings.exchanges.values():
         for ticker in exchange.tickers:

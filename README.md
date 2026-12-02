@@ -1,41 +1,49 @@
 # HK & KR Retail Sentiment → n+1 Price Prediction
 
-A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX)** and **5 KOSPI (KRX)** stocks with **Apify**, adds recent news from **Exa**, scores sentiment with a model plus a Cantonese and Korean retail-slang lexicon, aligns everything to **UTC hourly price bars**, and predicts the **next bar's price (n+1)**. Predictions are scored with walk-forward out-of-sample validation and a live forward check. The output is a self-contained visual report per exchange.
+A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX)** and **5 KOSPI (KRX)** stocks with **Apify**, adds recent news from **Exa**, scores sentiment with a multilingual model, a Cantonese/Korean retail-slang lexicon and a weakly supervised classifier (checked against hand labels), aligns everything to **UTC hourly price bars**, and predicts the **next bar's price (n+1)**. Predictions are scored with walk-forward out-of-sample validation and a live forward check. The output is a self-contained visual report per exchange.
 
-## Results (10-day window ending 2 Dec 2026 09:05 UTC)
+<!-- results:start -->
+## Results (10-day window ending 02 Dec 2026 09:05 UTC)
+
+_Generated from `data/processed/metrics.json` and the snapshot by `python -m senti readme`._
 
 | | Hong Kong | Korea |
 |---|---|---|
-| Social posts matched to the 5 stocks | 137 (Telegram 113, LIHKG 24) | 99,633 (Naver 99,433, Daum 200) |
+| Social posts matched to the 5 stocks | 743 (LIHKG 24, Telegram 719) | 100,207 (Naver 99,469, Telegram 353, Daum 200, Blind 185) |
 | Exa news items | 144 | 139 |
+| Sentiment accuracy on hand labels (scorer used) | 64.9% (combiner; majority class 41.1%; 112 labels) | 56.5% (weak supervision; majority class 38.1%; 147 labels) |
 | Walk-forward predictions (hourly, n+1) | 180 | 145 |
 | Random walk RMSE (bp) | 128.4 | 133.7 |
-| Best learned model, RMSE (bp) | lgbm_all 139.0 | ridge_all 140.2 |
-| Best learned model, direction hit rate | 60.1% (p = 0.12) | 43.8% (p = 0.77) |
-| Diebold-Mariano vs random walk | stat +1.20, p = 0.23 | stat +2.28, p = 0.02 |
-| Ablation RMSE: price only → all features | 144.3 → 141.6 | 143.2 → 140.2 |
-| Permutation test (sentiment shuffled 100×), p | 0.17 | 0.67 |
-| Hold-out day (2026-12-02), hit rate | 70% over 30 predictions | 36% over 25 predictions |
+| Best learned model, RMSE (bp) | lgbm_all 132.0 | ridge_all 141.1 |
+| Best learned model, direction hit rate | 61.3% (p = 0.12) | 44.5% (p = 0.77) |
+| Diebold-Mariano vs random walk | stat +0.37, p = 0.712 | stat +2.05, p = 0.049 |
+| Ablation RMSE: price only → all features | 144.3 → 141.3 | 143.2 → 141.1 |
+| Permutation test (sentiment shuffled), p | 0.04 | 0.71 |
+| Hold-out day, hit rate | 59% over 30 predictions | 36% over 25 predictions |
+| Edge test passed (positions enabled) | no | no |
+| Next-session model RMSE (bp) | ridge_all 438.8 vs random walk 376.8 (20 forecasts, 4 days) | ridge_all 489.8 vs random walk 384.3 (20 forecasts, 4 days) |
+| Direction vote replayed on past days | 61% over 18 calls (p = 0.50) | 31% over 16 calls (p = 0.94) |
+
+**Per-ticker snapshot** (full table in `data/processed/snapshot_<date>.csv` and the report):
+
+| Exch | Ticker | Price | Mentions | Sentiment | Direction (vote) | n+1 forecast | Position | S1 / R1 |
+|---|---|---|---|---|---|---|---|---|
+| HK | 9988 Alibaba Group | 86.70 | 233 | +0.02 | Bullish | 86.48 (-0.25%) | Flat | 84.94 / 86.85 |
+| HK | 0700 Tencent Holdings | 345.00 | 153 | +0.04 | Neutral | 342.25 (-0.80%) | Flat | 344.98 / 351.36 |
+| HK | 1810 Xiaomi Corp | 24.92 | 151 | -0.03 | Bearish | 24.97 (+0.20%) | Flat | 24.29 / 25.13 |
+| HK | 3690 Meituan | 66.50 | 107 | +0.14 | Bullish | 65.71 (-1.19%) | Flat | 65.68 / 67.49 |
+| HK | 1211 BYD Company | 55.75 | 99 | -0.03 | Bearish | 55.90 (+0.26%) | Flat | 54.94 / 56.68 |
+| KR | 005930 Samsung Electronics | 195,500 | 46,996 | +0.19 | Bullish | 195,224 (+0.11%) | Flat | 195,245 / 202,320 |
+| KR | 000660 SK hynix | 1,291,000 | 43,250 | +0.20 | Bullish | 1,284,374 (+0.11%) | Flat | 1,266,805 / 1,319,188 |
+| KR | 035420 NAVER Corp | 166,200 | 5,732 | +0.06 | Bullish | 166,592 (+0.12%) | Flat | 164,725 / 167,173 |
+| KR | 005380 Hyundai Motor | 273,500 | 3,746 | +0.04 | Bullish | 271,806 (+0.11%) | Flat | 268,684 / 277,442 |
+| KR | 373220 LG Energy Solution | 319,500 | 483 | +0.01 | Neutral | 320,377 (+0.12%) | Flat | 315,939 / 324,484 |
+<!-- results:end -->
 
 **What this says.**
-- At the one-hour horizon **no model beats a random walk out of sample** on either exchange. This is the honest result, and the position engine respects it: with no validated edge, every suggested position is Flat.
-- Sentiment features do help *relative to a price-only model*. Adding social and news inputs lowers RMSE in the ablation on both exchanges, and in Hong Kong the shuffled-sentiment test puts the real features at p ≈ 0.17. That is a hint, not a significant effect.
-- In Korea the learned models are significantly *worse* than a random walk (Diebold-Mariano p ≈ 0.02). Ten days of hourly bars is a small, regime-heavy sample: 25 Nov was a sharp sell-off with 13k Samsung posts in one day.
-
-**Per-ticker snapshot** (full table in `data/processed/snapshot_20261202.csv` and the report):
-
-| Exch | Ticker | Price | Mentions | Sentiment | Direction | n+1 forecast | Position | S1 / R1 |
-|---|---|---|---|---|---|---|---|---|
-| HK | 9988 Alibaba Group | 86.70 | 51 | -0.00 | Neutral | 86.59 (-0.13%) | Flat | 84.94 / 87.03 |
-| HK | 0700 Tencent Holdings | 345.00 | 29 | +0.08 | Bullish | 344.33 (-0.19%) | Flat | 341.10 / 347.87 |
-| HK | 1810 Xiaomi Corp | 24.92 | 22 | +0.06 | Bullish | 24.92 (-0.02%) | Flat | 24.66 / 25.34 |
-| HK | 1211 BYD Company | 55.75 | 20 | +0.00 | Neutral | 56.17 (+0.75%) | Flat | 54.94 / 56.77 |
-| HK | 3690 Meituan | 66.50 | 15 | +0.14 | Bullish | 65.52 (-1.49%) | Flat | 65.70 / 67.54 |
-| KR | 005930 Samsung Electronics | 195,500 | 46,832 | -0.03 | Neutral | 195,728 (+0.12%) | Flat | 195,245 / 202,320 |
-| KR | 000660 SK hynix | 1,291,000 | 43,088 | +0.03 | Neutral | 1,292,110 (+0.09%) | Flat | 1,266,793 / 1,319,193 |
-| KR | 035420 NAVER Corp | 166,200 | 5,719 | -0.16 | Bearish | 166,442 (+0.15%) | Flat | 164,725 / 167,173 |
-| KR | 005380 Hyundai Motor | 273,500 | 3,700 | -0.19 | Bearish | 273,900 (+0.15%) | Flat | 268,684 / 277,442 |
-| KR | 373220 LG Energy Solution | 319,500 | 294 | -0.12 | Bearish | 319,782 (+0.09%) | Flat | 315,939 / 324,484 |
+- At the one-hour horizon **no learned model passes the edge test** (beat the random walk before the hold-out, significantly on a Diebold-Mariano test, and not lose on the hold-out day). The position engine respects that: every suggested position is Flat and forecasts are only logged for the live check.
+- Does sentiment add anything over price alone? In Hong Kong, shuffling the sentiment features makes the model worse (permutation p ≈ 0.04), and the ablation RMSE falls slightly when they are added. So the features carry *some* timing information, but not enough for the model to beat a random walk. In Korea there is no such sign (p ≈ 0.71). The direction vote, replayed over past days, is no better than a coin flip on either exchange.
+- Ten days of hourly bars is a small, regime-heavy sample (25 Nov was a sharp sell-off with 13k Samsung posts in one day). Every figure sits next to its baseline and its significance test for that reason.
 
 ---
 
@@ -43,9 +51,10 @@ A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX
 
 | File | Contents |
 |---|---|
-| `reports/report_<date>.html` | Visual report (opens offline). Per exchange: leaderboard sorted by mentions then sentiment, with direction; sentiment × buzz map; sentiment heatmap; per-ticker cards (price, support/resistance bands, sentiment, n+1 forecast, suggested position, top posts and headlines); model validation; method |
+| `reports/report_<date>.html` | Visual report (opens offline). Per exchange: leaderboard sorted by mentions then sentiment, with direction; sentiment × buzz map; sentiment heatmap; per-ticker cards (price, support/resistance bands with touch odds, sentiment, direction vote, crowd positioning, n+1 and next-session forecasts, suggested position, top posts and headlines); model validation; "Does chatter lead price?" (lead/lag and buzz-spike event study); method |
 | `data/processed/snapshot_<date>.csv` | Per ticker: ticker, name, current price, mentions (by source), social / news / combined sentiment, direction, n+1 forecast, P(up), suggested position (side, size, entry, stop, target, R:R), S1/S2/R1/R2 |
-| `data/processed/metrics.json` | Out-of-sample metrics for every model and baseline, ablation, Diebold-Mariano test, permutation test, hold-out, coverage, sentiment accuracy check |
+| `data/processed/metrics.json` | Out-of-sample metrics for every model and baseline, ablation, Diebold-Mariano test, permutation test, hold-out, edge test, next-session model, direction-vote replay, coverage, sentiment accuracy check |
+| `data/processed/leadlag.json`, `events.json` | Lead/lag cross-correlations and the buzz-spike event study |
 | `data/processed/oos_predictions.parquet` | Every walk-forward prediction against the actual next-bar price |
 | `data/processed/live_predictions.csv` | Live n+1 forecasts. `senti check` fills in the actual price once the bar has printed |
 
@@ -53,8 +62,8 @@ A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX
 
 | Exchange | Tickers | Social sources (Apify) | News |
 |---|---|---|---|
-| **HK** (HKEX) | 0700 Tencent · 9988 Alibaba · 3690 Meituan · 1810 Xiaomi · 1211 BYD | **LIHKG** 財經台 (threads + replies) · **Telegram** (6 Chinese-language finance channels) | Exa, English + Chinese queries |
-| **KR** (KRX) | 005930 Samsung Elec · 000660 SK hynix · 373220 LG Energy Solution · 005380 Hyundai Motor · 035420 NAVER | **Naver Finance 종목토론실** · **Daum Finance stock board** | Exa, English + Korean queries |
+| **HK** (HKEX) | 0700 Tencent · 9988 Alibaba · 3690 Meituan · 1810 Xiaomi · 1211 BYD | **LIHKG** 財經台 (threads + replies) · **Telegram** (9 Chinese-language finance channels incl. AAStocks, HKET, HKEJ) | Exa, English + Chinese queries |
+| **KR** (KRX) | 005930 Samsung Elec · 000660 SK hynix · 373220 LG Energy Solution · 005380 Hyundai Motor · 035420 NAVER | **Naver Finance 종목토론실** · **Telegram** (8 Korean market channels) · **Daum Finance stock board** · **Blind** company boards (verified employees: insider mood) | Exa, English + Korean queries |
 
 Fields collected for every post: UTC timestamp, text, engagement (likes/reactions, dislikes, replies, views) and author id. The author follower count is only public on Telegram (channel subscribers). The forums don't expose followers, so there engagement alone sets a post's weight.
 
@@ -68,6 +77,10 @@ All scraping runs on Apify with two **official** actors. Our page logic lives in
 | Naver | `apify/cheerio-scraper` | [`apify/naver_page.js`](apify/naver_page.js) | Discussion JSON API, offset paging, views / 공감 / 비공감 |
 | Daum | `apify/cheerio-scraper` | [`apify/daum_page.js`](apify/daum_page.js) | Board list → each post (exact minute, body, 추천, 조회) |
 | LIHKG | `apify/playwright-scraper` | [`apify/lihkg_page.js`](apify/lihkg_page.js) + [`lihkg_prenav.js`](apify/lihkg_prenav.js) | Real browser (Cloudflare); captures the site's own JSON for the 財經台 thread list and reply pages |
+| Blind | `apify/cheerio-scraper` | [`apify/blind_page.js`](apify/blind_page.js) | Company board list → each post's schema.org data (time, likes, comments, author's employer) |
+| Moomoo (off) | `apify/cheerio-scraper` | [`apify/moomoo_page.js`](apify/moomoo_page.js) | Per-stock community JSON (no login). Works from a home connection but returned 0 items from Apify's servers, so it is disabled in `config/settings.yaml` |
+
+A page that should have data but comes back empty throws, so Apify retries it and records a failure instead of silently cutting the series short; `backfill` re-walks series that hit a page cap or start late.
 
 Every Apify run used is logged with its run ID in `data/raw/apify_runs.jsonl`. `senti scrape` starts fresh runs.
 
@@ -89,9 +102,10 @@ copy .env.example .env            # then fill in APIFY_TOKEN and EXA_API_KEY
 python -m senti run-all                      # scrape → ingest → score → features → train → snapshot → report
 python -m senti run-all --skip-scrape        # rebuild from the archived posts + cached news (no Apify/Exa calls; prices re-read from Yahoo)
 python -m senti check                        # later: score the live n+1 forecasts against actual prices
+python -m senti readme                       # regenerate the README results block from metrics.json
 ```
 
-Each stage can also run alone: `scrape`, `backfill` (re-scrapes any series that hit its page cap, with parallel id-range chains), `ingest`, `score [--no-model]`, `features`, `train [--n-perm 100]`, `snapshot`, `report`, `check`. Tests: `pytest -q`. Tests that call the internet are marked `live` and skipped by default.
+Each stage can also run alone: `scrape`, `backfill` (re-scrapes any series that hit its page cap, with parallel id-range chains), `ingest`, `score [--no-model]`, `features`, `train [--n-perm 100]`, `analysis` (lead/lag and event study), `snapshot`, `report`, `check`, `readme`. Tests: `pytest -q`. Tests that call the internet are marked `live` and skipped by default.
 
 ---
 
@@ -102,9 +116,9 @@ Apify (cheerio / playwright) ─┐
 Exa news ─────────────────────┼─► normalise (UTC) ─► clean · language · ticker match · spam/dup filter
 Yahoo 60m + 1d bars ──────────┘            │
                                            ▼
-                     sentiment = 0.6·model + 0.4·slang lexicon  (model alone where the lexicon finds nothing)
+      sentiment: multilingual model · slang lexicon · weak-supervision classifier ─► best scorer on hand labels
                                            ▼
-        per-bar features: mentions, engagement-weighted & decayed sentiment, per-source sentiment,
+        per-bar features: mentions, engagement-weighted & decayed sentiment,
         abnormal buzz (mention z-score), bull ratio, disagreement, news sentiment, social−news gap
                                            ▼
             walk-forward models + baselines ─► n+1 forecast, P(up) ─► position engine ─► report
@@ -114,9 +128,12 @@ Yahoo 60m + 1d bars ──────────┘            │
 
 **Ticker matching.** Naver and Daum boards are per stock. Telegram and LIHKG text is matched against aliases, including slang such as 鵝廠 for Tencent and 삼전 for Samsung. Bare numeric codes ("700") only count with context (#700, 700.HK). Ambiguous names (小米) need a finance word nearby. LIHKG replies inherit their thread's ticker when the title names exactly one stock.
 
-**Sentiment.**
-- *Model:* `cardiffnlp/twitter-xlm-roberta-base-sentiment` for Chinese/Korean posts and `ProsusAI/finbert` for English news.
+**Sentiment.** Each post gets three scores in [−1, 1]:
+- *Multilingual model:* `cardiffnlp/twitter-xlm-roberta-base-sentiment`.
 - *Lexicon:* hand-built retail-slang lexicons (~160 Cantonese/Chinese, ~115 Korean, ~90 English terms) with negation handling. Examples: 上車 / 坐艇 / 割韭菜 / 插水; 떡상 / 떡락 / 가즈아 / 손절 / 물렸다 / 줍줍.
+- *Weak supervision:* a character n-gram TF-IDF + logistic regression per exchange, trained on scraped posts the lexicon labels confidently (labelled posts and their re-posted copies are excluded). Posts it trained on get out-of-fold scores, so they are scored like unseen posts.
+- *Choice of scorer:* 259 hand-labelled posts (`data/labels/gold.csv`) fit a logistic-regression combiner of the three scores, checked by repeated stratified cross-validation. Per exchange the scorer used is whichever of the combiner and the single scores is most accurate on the labels. Accuracy is also reported re-weighted to the mix of sources actually scored, with the share of scored posts whose source is represented in the labels.
+- *News:* finance models per article language: `ProsusAI/finbert` (en), `yiyanghkust/finbert-tone-chinese` (zh), `snunlp/KR-FinBert-SC` (ko).
 - *Engagement weight:* `(1 + log1p(likes + 2·reposts + 0.01·views)) · (1 + 0.1·log1p(followers))`.
 
 **Support / resistance (confluence engine).** Five independent level generators:
@@ -130,14 +147,22 @@ Candidates within 0.5 × ATR are merged, and a level's strength grows with the n
 
 **Prediction.** Target: `y = ln(C[n+1] / C[n])` on 60-minute bars, with predicted price `C[n]·exp(ŷ)`. Models are pooled across the 5 stocks of each exchange. The candidates are a random walk, momentum, Ridge on price features only, Ridge plus social, Ridge plus news, Ridge on everything, a shallow LightGBM, and a logistic model for direction.
 
+**Live check.** Each run logs the n+1 forecast from the bar the model last saw (its close and time). `senti check` fills in the next bar's close; zero moves are not scored, as in the backtest.
+
 **Validation.**
 - *Walk-forward:* expanding window over bar times. A model predicting at bar time *t* only trains on rows whose target had already printed one bar earlier (1-bar embargo).
-- *Model choice and hold-out:* the model is chosen on the earlier out-of-sample rows, and the **last trading day is a hold-out** scored once with that choice.
+- *Model choice and hold-out:* the model is chosen on the earlier out-of-sample rows, and the **last trading day is a hold-out** scored once with that choice (walk-forward refits still use its earlier bars, as they would live).
 - *Error units:* errors are in **basis points of return**, so HKD and KRW names are comparable.
 - *Significance:* the Diebold-Mariano test is against the random walk. The permutation test shuffles all sentiment features 100× and re-runs the whole walk-forward, which answers whether sentiment carries real information.
+- *Lead/lag:* cross-correlation of sentiment changes with returns at ±6 bars, per source, against a family-wise noise level (95th percentile of the maximum over all lags under circular shifts), plus an event study of buzz spikes.
 
-**Position engine.**
-- *Gate:* positions are only taken on an exchange where some learned model beat the random walk out of sample. Otherwise every ticker is *Flat*, and the forecast is logged only for the live check.
+**Per-ticker dossier.** Besides price, sentiment, forecast, position and levels, each ticker carries:
+- *Direction vote:* social mood, 24h mood trend and crowd buy/sell intent (one group, since they read the same posts), news tone, the next-hour and next-session models (counted only if they pass the edge test) and the 5-session price trend. A call needs a net margin of two groups. The vote is replayed over past days of the window and its hit rate is reported.
+- *Crowd positioning:* stated buy/sell intent, holders who say they are trapped, the crowd's quoted cost basis (평단 / 成本) and its P&L at the current price, Naver posts from verified holders, and Blind posts from the company's own employees.
+- *Touch odds:* the chance each support/resistance level is touched within 1 and 5 sessions under a driftless random walk (reflection principle).
+
+**Edge test and position engine.**
+- *Gate:* positions are only taken when the learned model that would trade (a) beat the random walk on the rows before the hold-out, (b) is significantly better on a Diebold-Mariano test (Harvey-Leybourne-Newbold small-sample correction, 5%), and (c) did not lose to the random walk on the hold-out day. Otherwise every ticker is *Flat*, and the forecast is logged only for the live check.
 - *Long* when the forecast clears a 20 bp cost, P(up) ≥ 55% and the combined sentiment score does not disagree. *Short* is the mirror. Otherwise *Flat*.
 - The stop sits beyond the nearest opposite level (−0.25 ATR) and the target is the next level in the trade's direction. A trade is skipped if reward/risk < 1.5.
 - Size scales with confidence, capped at 10%.
@@ -148,9 +173,10 @@ Candidates within 0.5 × ATR are merged, and a level's strength grows with the n
 - Engagement counts (views, likes) are as of scrape time, not as of each bar. They only enter through a log-scaled weight, but older posts have had longer to collect views.
 - Ten days of social data gives about 50 hourly bars per stock. Every reported statistic should be read with that sample size in mind, which is why baselines and significance tests are shown next to every model.
 - Yahoo's Korean hourly bars stop at 15:00 KST. The model therefore uses the 15:00 bar as `C[n]`, while the "current price" shown is the official 15:30 daily close.
-- Daum's board is very quiet for some names: LG Energy Solution and NAVER had no posts in the window, so Naver carries most of the Korean signal.
-- The Telegram channels are finance news-flash channels (high reach, exact subscriber counts) rather than chat groups. LIHKG supplies the raw retail voice for Hong Kong.
-- Sentiment accuracy was spot-checked on a small hand-labelled sample (`data/labels/gold_sample.csv`, 42 posts). Accuracy is modest: about 50% on 3 classes, and only Korean beats the majority-class rate. Per-post sentiment is noisy, and its value is in aggregation.
+- Daum's board is very quiet for some names, and Blind's company boards mix stock talk with workplace talk, so Naver carries most of the Korean signal.
+- The Telegram channels are finance news-flash channels (high reach, exact subscriber counts) rather than chat groups. LIHKG supplies the raw retail voice for Hong Kong. Moomoo's community would add real HK retail posts but its feed did not answer Apify's servers.
+- Sentiment accuracy on 3 classes is modest (see the results table). The labels over-represent LIHKG and Daum relative to what is scored, and Telegram (KR) and Blind have no labels yet, so the report also shows a re-weighted accuracy and the share of scored posts the labels cover. Per-post sentiment is noisy; its value is in aggregation.
+- The direction vote's replay uses only the signals that can be rebuilt for past days (social mood, news tone, price trend).
 - Significance tests average the cross-section per bar time (Diebold-Mariano on per-bar mean loss differentials; hit-rate p-values use one effective observation per bar), because the 5 stocks of an exchange move together.
 - This is research code, not investment advice.
 

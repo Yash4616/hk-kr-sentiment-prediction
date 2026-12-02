@@ -43,6 +43,18 @@ async function pageFunction(context) {
             });
             await page.waitForTimeout(2000);
         }
+        // The 財經台 list is never empty: nothing captured means the site's API calls were blocked or never
+        // arrived. Fail (before enqueueing anything) so Apify retries instead of returning an empty source.
+        if (seen.size === 0) {
+            throw new Error(`lihkg cat: no thread-list JSON captured after ${ud.maxScrolls} scrolls `
+                + `(blocked by Cloudflare / API not loaded?)`);
+        }
+        // the scroll loop ended (stale list or maxScrolls) before reaching the window start: threads
+        // active in the oldest part of the window are missing; not an error, but make it visible
+        if (oldest >= minEpoch) {
+            log.warning(`lihkg cat: list stopped before the window start (oldest last_reply_time=${oldest}, `
+                + `minEpoch=${minEpoch}, seen=${seen.size})`);
+        }
         // priority: title names a tracked stock > HK market thread > busiest other finance threads
         const rank = (t) => {
             const title = t.title || '';
@@ -76,10 +88,33 @@ async function pageFunction(context) {
 
     // THREAD page
     let items = [];
-    for (const c of caught()) {
-        if (c.url.includes(`/thread/${ud.threadId}/page/`)) {
-            items = ((c.json.response || {}).item_data || []);
+    let got = false; // did the site's own API response for this thread page arrive?
+    const grab = () => {
+        for (const c of caught()) {
+            if (c.url.includes(`/thread/${ud.threadId}/page/`)) {
+                items = ((c.json.response || {}).item_data || []);
+                got = true;
+            }
         }
+    };
+    grab();
+    // the response can be slower than the fixed 4 s wait: give it a few more seconds before deciding
+    for (let w = 0; !got && w < 8; w++) {
+        await page.waitForTimeout(1000);
+        grab();
+    }
+    // A page whose JSON never arrived is not an empty page: the thread's replies were not seen at all
+    // (Cloudflare block, API error, removed thread). Fail so Apify retries and records the failure.
+    // (A captured response with zero in-window replies is a normal end and is handled below.)
+    if (!got) {
+        throw new Error(`lihkg thread ${ud.threadId} p${ud.pageNo}: no thread-page JSON captured after 12 s `
+            + `(blocked, API error or removed thread)`);
+    }
+    // a continuing chain (depth>0) was only requested because the newer page was fully inside the window,
+    // so an empty page of an older number means the response was truncated or broken
+    if (items.length === 0 && ud.depth > 0) {
+        throw new Error(`lihkg thread ${ud.threadId} p${ud.pageNo}: page returned no replies although the `
+            + `newer page was still inside the window (blocked or truncated)`);
     }
     const out = items
         .filter((r) => Number(r.reply_time) >= minEpoch)

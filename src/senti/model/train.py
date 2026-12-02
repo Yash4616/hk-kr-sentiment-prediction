@@ -129,8 +129,30 @@ def dm_test(y: np.ndarray, pred: np.ndarray, base: np.ndarray, lag: int = 1, tim
     var = np.sum(dc ** 2) / n
     for k in range(1, lag + 1):
         var += 2 * (1 - k / (lag + 1)) * np.sum(dc[k:] * dc[:-k]) / n
-    stat = d.mean() / np.sqrt(var / n) if var > 0 else 0.0
-    return {"stat": float(stat), "p": float(2 * (1 - stats.norm.cdf(abs(stat))))}
+    if n < 3 or not var > 0:
+        return {"stat": 0.0, "p": 1.0, "n_times": int(n)}
+    stat = d.mean() / np.sqrt(var / n)
+    # Harvey-Leybourne-Newbold small-sample correction, Student-t with n-1 df (only ~30-40 bar times here)
+    h = lag + 1
+    stat *= np.sqrt((n + 1 - 2 * h + h * (h - 1) / n) / n)
+    return {"stat": float(stat), "p": float(2 * stats.t.sf(abs(stat), df=n - 1)), "n_times": int(n)}
+
+
+EDGE_ALPHA = 0.05
+
+
+def edge_gate(pre_rmse: dict, dm: dict, holdout_rmse: dict | None, model: str) -> dict:
+    """Does ``model`` (the learned model positions would be built from) have a validated edge?
+
+    All three must hold: it beat the random walk on the pre-hold-out rows it was selected on, its
+    Diebold-Mariano test against the random walk is negative and significant, and it did not lose
+    to the random walk on the untouched hold-out day."""
+    checks = {
+        "beats_rw_pre_holdout": bool(pre_rmse.get(model, np.inf) < pre_rmse.get("random_walk", -np.inf)),
+        "dm_significant": bool(dm.get("stat", 0) < 0 and dm.get("p", 1) < EDGE_ALPHA),
+        "holdout_not_worse": bool(holdout_rmse is not None and holdout_rmse.get(model, np.inf) <= holdout_rmse.get("random_walk", -np.inf)),
+    }
+    return {"model": model, "alpha": EDGE_ALPHA, **checks, "passed": all(checks.values())}
 
 
 def permutation_test(d: pd.DataFrame, min_train_times: int, embargo: int, n_perm: int = 100, seed: int = 0) -> dict:
@@ -180,6 +202,9 @@ def evaluate_exchange(d: pd.DataFrame, tz: str, min_train_times: int, embargo: i
     h = oos[hold]
     res["holdout"] = {"model": best_learned, "day": str(local_day.max()),
                       **metrics(h["y"].to_numpy(), h[best_learned].to_numpy(), h["close_utc"].to_numpy())} if len(h) else None
+    h_rmse = {m: metrics(h["y"].to_numpy(), h[m].to_numpy())["rmse"] for m in (best_learned, "random_walk")} if len(h) else None
+    res["edge"] = edge_gate(pre_rmse, res["dm_test"], h_rmse, best_learned)
+    res["validated_edge"] = res["edge"]["passed"]
     res["permutation"] = permutation_test(d, min_train_times, embargo, n_perm) if n_perm else None
     oos["is_holdout"] = hold.to_numpy()
     return res, oos

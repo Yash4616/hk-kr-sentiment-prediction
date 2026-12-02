@@ -76,7 +76,8 @@ def normalize_naver(items: list[dict]) -> pd.DataFrame:
         title, body = (it.get("title") or "").strip(), (it.get("body") or "").strip()
         rows.append({
             "post_id": it["post_id"], "source": "naver", "exchange": "KR", "ticker": it["symbol"],
-            "text": title if body.startswith(title) and title else f"{title} {body}".strip(),
+            # mobile list bodies often repeat the title: keep the body then (it is the longer text)
+            "text": body if title and body.startswith(title) else f"{title} {body}".strip(),
             "ts_utc": to_utc(it["written_at_kst"], "Asia/Seoul"),
             "likes": _num(it.get("likes")), "dislikes": _num(it.get("dislikes")), "replies": float("nan"),
             "reposts": float("nan"), "views": _num(it.get("views")), "author_id": it.get("author_id"),
@@ -125,12 +126,40 @@ def normalize_blind(items: list[dict], company_aliases: dict[str, list[str]] | N
     return _frame(rows)
 
 
+def normalize_moomoo(items: list[dict]) -> pd.DataFrame:
+    """Moomoo posts and their preview comments. A post's ticker is the stock feed it came from,
+    except for posts carried by several stock feeds at once (index / market posts): those get
+    ticker=None and are matched from their text like Telegram posts."""
+    feeds_of: dict[str, set] = {}
+    for it in items:
+        if it.get("post_id"):
+            feeds_of.setdefault(str(it.get("parent_id") or it["post_id"]), set()).add(it.get("symbol"))
+    rows, seen = [], set()
+    for it in items:
+        pid = str(it.get("post_id") or "")
+        if not pid or not it.get("ts") or pid in seen:
+            continue
+        seen.add(pid)
+        root = str(it.get("parent_id") or pid)
+        rows.append({
+            "post_id": pid, "source": "moomoo", "exchange": "HK",
+            "ticker": it.get("symbol") if len(feeds_of.get(root, ())) == 1 else None,
+            "text": it.get("text") or "", "ts_utc": to_utc(int(it["ts"]), "UTC"),
+            "likes": _num(it.get("likes")), "dislikes": float("nan"), "replies": _num(it.get("comments")),
+            "reposts": _num(it.get("shares")), "views": _num(it.get("views")), "author_id": it.get("author_id"),
+            "author_followers": float("nan"), "url": it.get("url"),
+            "context": "reply" if it.get("kind") == "reply" else "",
+        })
+    return _frame(rows)
+
+
 NORMALIZERS = {
     "telegram": normalize_telegram,
     "lihkg": normalize_lihkg,
     "naver": normalize_naver,
     "daum": normalize_daum,
     "blind": normalize_blind,
+    "moomoo": normalize_moomoo,
 }
 
 

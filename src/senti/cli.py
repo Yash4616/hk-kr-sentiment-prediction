@@ -20,7 +20,10 @@ def _setup(verbose: bool):
 
 
 def _as_of(value: str | None) -> pd.Timestamp:
-    return pd.Timestamp.now(tz="UTC").floor("min") if not value or value == "now" else pd.Timestamp(value).tz_convert("UTC")
+    if not value or value == "now":
+        return pd.Timestamp.now(tz="UTC").floor("min")
+    ts = pd.Timestamp(value)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")   # a naive time is read as UTC
 
 
 @app.command()
@@ -111,6 +114,17 @@ def run_all(as_of: str = "now", skip_scrape: bool = False, no_model: bool = Fals
     pipeline.analysis(s)
     pipeline.snapshot(s)
     typer.echo(f"report: {pipeline.report(s)}")
+
+
+@app.command()
+def readme(verbose: bool = False):
+    """Regenerate the README results block from metrics.json and the snapshot."""
+    _setup(verbose)
+    from senti.config import PROCESSED, ROOT
+    from senti.report.readme import update_readme
+
+    update_readme(ROOT / "README.md", PROCESSED)
+    typer.echo("README results updated")
 
 
 if __name__ == "__main__":

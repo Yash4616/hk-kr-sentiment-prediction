@@ -40,8 +40,8 @@ MERGE_BARS = 6
 EXAMPLE_HORIZON = 6
 MAX_EXAMPLES = 5
 
-# series name -> column holding the decayed sentiment level
-SENT_COLS = {"social": "sent_decay", "src1": "sent_decay_src1", "src2": "sent_decay_src2", "news": "news_sent_decay"}
+# series name -> column holding the decayed sentiment level (per source: sent_decay_<source>)
+SENT_COLS = {"social": "sent_decay", "news": "news_sent_decay"}
 
 
 # ---------------------------------------------------------------------------------------
@@ -108,10 +108,25 @@ def circular_shift_null(xs: Sequence[np.ndarray], rs: Sequence[np.ndarray], lags
 
 
 def null_quantile(null: np.ndarray, q: float = 95.0) -> float:
-    """q-th percentile of |corr| over every shuffle and every lag (a pointwise noise level)."""
-    vals = np.abs(np.asarray(null, dtype=float)).ravel()
-    vals = vals[np.isfinite(vals)]
-    return float(np.percentile(vals, q)) if vals.size else float("nan")
+    """q-th percentile, over shuffles, of the LARGEST |corr| across all lags of that shuffle.
+
+    The verdict looks at the strongest lag, so the noise level must be the one of a maximum over
+    lags (family-wise), not of a single lag; otherwise one of 13 lags clears it by chance ~1 in 2."""
+    a = np.abs(np.asarray(null, dtype=float))
+    if a.ndim == 1:
+        a = a[None, :]
+    ok = np.isfinite(a).any(axis=1)
+    if not ok.any():
+        return float("nan")
+    vals = np.nanmax(a[ok], axis=1)
+    return float(np.percentile(vals, q))
+
+
+def sidak_band(n_times: int, n_lags: int, alpha: float = 0.05) -> float:
+    """Analytic |corr| threshold for the max over ``n_lags`` lags (Sidak), white-noise approximation."""
+    from scipy.stats import norm
+    a1 = 1 - (1 - alpha) ** (1 / max(n_lags, 1))
+    return float(norm.ppf(1 - a1 / 2) / math.sqrt(n_times))
 
 
 def peak(lags: Sequence[int], corrs: Sequence[float], direction: int) -> dict | None:
@@ -181,10 +196,13 @@ def lead_lag(feat: pd.DataFrame, exchange: str, sources: Sequence[str], cutoff: 
     """
     d = feat[feat["exchange"] == exchange].sort_values(["symbol", "close_utc"]).copy()
     names = {"social": "social"}
-    for i, src in enumerate(list(sources)[:2], start=1):
-        names[f"src{i}"] = str(src)
-    names["news"] = "news"
-    cols = {k: SENT_COLS[k] for k in names}
+    cols = {"social": SENT_COLS["social"]}
+    for src in sources:
+        col, mcol = f"sent_decay_{src}", f"mentions_{src}"
+        # only sources that actually posted in the window get a series (an all-zero one says nothing)
+        if col in d and mcol in d and d.loc[d["close_utc"] >= cutoff, mcol].fillna(0).sum() > 0:
+            names[str(src)], cols[str(src)] = str(src), col
+    names["news"], cols["news"] = "news", SENT_COLS["news"]
     for k, col in cols.items():
         d[f"d_{k}"] = d.groupby("symbol")[col].diff() if col in d else np.nan
     d = d[d["close_utc"] >= cutoff]
@@ -197,7 +215,7 @@ def lead_lag(feat: pd.DataFrame, exchange: str, sources: Sequence[str], cutoff: 
         out["verdict"] = "Not enough in-window bars to measure a lead or lag."
         return out
     rs = _symbol_panel(d, "ret_1")
-    band = 1.96 / math.sqrt(n_times)
+    band = sidak_band(n_times, len(lags))
     null95: dict[str, float] = {}
     for k, name in names.items():
         xs = _symbol_panel(d, f"d_{k}")

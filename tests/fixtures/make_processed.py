@@ -22,8 +22,8 @@ EXCHANGES = {
         currency="HKD",
         offset=8,
         closes=["10:30", "11:30", "12:00", "14:00", "15:00", "16:00"],
-        sources=["lihkg", "telegram"],
-        split={"lihkg": 0.62, "telegram": 0.38},
+        sources=["lihkg", "telegram", "moomoo"],
+        split={"lihkg": 0.4, "telegram": 0.35, "moomoo": 0.25},
     ),
     "KR": dict(
         currency="KRW",
@@ -70,6 +70,10 @@ POSTS = {
         "실적 발표 앞인데 기대가 너무 높아서 부담스럽다.",
         "거래량 실리며 저항선 돌파할 가능성 높음.",
         "기관 매도 계속된다. 단기 조정 예상.",
+    ],
+    "moomoo": [
+        "騰訊今日回購，守住支持位，繼續持有。",
+        "成交量萎縮，短線或再試低位。",
     ],
     "blind": [
         "회사 분위기 요즘 괜찮다. 내년 물량 많다고 함.",
@@ -275,6 +279,7 @@ def make_processed(
             mentions_naver=np.nan,
             mentions_daum=np.nan,
             mentions_blind=np.nan,
+            mentions_moomoo=np.nan,
             sent_social=sent_social,
             sent_news=sent_news,
             sent_score=sent_score,

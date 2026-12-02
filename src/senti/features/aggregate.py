@@ -14,8 +14,10 @@ HALFLIFE_BARS = 6          # social sentiment decay (~1 trading day of 60m bars)
 NEWS_HALFLIFE_H = 24.0
 NEWS_LOOKBACK_H = 72.0
 
+# model features are source-agnostic, so their meaning never depends on the order of sources in
+# the config; per-source columns (sent_decay_<source>, mentions_<source>) are kept for analysis
 SOCIAL_FEATS = ["sent_decay", "sent_bar", "mention_z", "bull_ratio", "disagreement", "sent_delta",
-                "sent_decay_src1", "sent_decay_src2", "hype_no_move", "has_social"]
+                "hype_no_move", "has_social"]
 NEWS_FEATS = ["news_sent_decay", "news_count_72h", "social_news_gap"]
 
 
@@ -72,11 +74,11 @@ def social_features(bars: pd.DataFrame, posts: pd.DataFrame, sources: list[str],
     sd = lm.expanding(min_periods=6).std().replace(0, np.nan)
     f["mention_z"] = ((lm - mu) / sd).fillna(0.0)
     f["sent_delta"] = (f["sent_decay"] - f["sent_decay"].shift(HALFLIFE_BARS)).fillna(0.0)
-    for i, src in enumerate(sources[:2], start=1):
+    for src in sources:
         ps = p[p["source"] == src]
         a = _bar_aggregates(ps).reindex(f.index).fillna(0) if not ps.empty else pd.DataFrame({"ws_sum": 0.0, "w_sum": 0.0}, index=f.index)
-        f[f"sent_decay_src{i}"] = _decay(a["ws_sum"], a["w_sum"], HALFLIFE_BARS).fillna(0.0)
-        f[f"mentions_src{i}"] = a.get("mentions", pd.Series(0.0, index=f.index)).astype(float)
+        f[f"sent_decay_{src}"] = _decay(a["ws_sum"], a["w_sum"], HALFLIFE_BARS).fillna(0.0)
+        f[f"mentions_{src}"] = a.get("mentions", pd.Series(0.0, index=f.index)).astype(float)
     return f.reset_index()
 
 
@@ -110,7 +112,8 @@ def build_bar_features(bars: pd.DataFrame, posts: pd.DataFrame, news: pd.DataFra
         f = b.merge(sf, on="close_utc", how="left").merge(nf, on="close_utc", how="left")
         f["social_news_gap"] = f["sent_decay"] - f["news_sent_decay"]
         f["hype_no_move"] = np.where(f["ret_1"].abs() < 0.5 * f["atr_pct"], f["mention_z"], 0.0)
-        f["sent_ew"] = f["sent_bar"]
+        # display series for the report: the bar's own sentiment, NaN when nobody posted
+        f["sent_ew"] = f["sent_bar"].where(f["mentions"] > 0)
         # target: next trading bar of the same symbol
         f["next_close"] = f["c"].shift(-1)
         f["target_close_utc"] = f["close_utc"].shift(-1)

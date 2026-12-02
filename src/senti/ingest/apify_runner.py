@@ -86,6 +86,25 @@ def naver_job(settings: Settings, start: pd.Timestamp) -> SourceJob:
     })
 
 
+def moomoo_job(settings: Settings, start: pd.Timestamp) -> SourceJob:
+    cfg = settings.raw["sources"]["moomoo"]
+    urls = [
+        {
+            "url": f"{cfg['feed_url']}?type=500&load_list_type=1&stock_id={cfg['stock_ids'][t.symbol]}&more_mark=&sequence=",
+            "userData": {"symbol": t.symbol, "minEpoch": int(start.timestamp()), "maxPages": cfg["max_pages_per_ticker"], "depth": 0},
+        }
+        for t in settings.exchanges["HK"].tickers if t.symbol in cfg["stock_ids"]
+    ]
+    return SourceJob("moomoo", settings.raw["apify"]["cheerio_actor"], {
+        "startUrls": urls,
+        "pageFunction": _page_fn("moomoo_page.js"),
+        "additionalMimeTypes": ["application/json"],
+        "proxyConfiguration": {"useApifyProxy": True},
+        "maxConcurrency": 3,
+        "maxRequestRetries": 3,
+    })
+
+
 def daum_job(settings: Settings, start: pd.Timestamp, as_of: pd.Timestamp) -> SourceJob:
     cfg = settings.raw["sources"]["daum"]
     tz = settings.exchanges["KR"].tz
@@ -131,11 +150,12 @@ def lihkg_job(settings: Settings, start: pd.Timestamp) -> SourceJob:
     })
 
 
-def blind_job(settings: Settings) -> SourceJob:
+def blind_job(settings: Settings, start: pd.Timestamp | None = None) -> SourceJob:
     cfg = settings.raw["sources"]["blind"]
     urls = [
         {"url": f"https://www.teamblind.com/kr/company/{name}/posts",
-         "userData": {"label": "LIST", "symbol": str(sym), "company": name, "page": 1, "maxPages": cfg["max_list_pages"]}}
+         "userData": {"label": "LIST", "symbol": str(sym), "company": name, "page": 1, "maxPages": cfg["max_list_pages"],
+                      **({"minTs": start.isoformat()} if start is not None else {})}}
         for sym, name in cfg["companies"].items()
     ]
     return SourceJob("blind", settings.raw["apify"]["cheerio_actor"], {
@@ -154,7 +174,8 @@ def build_jobs(settings: Settings, as_of: pd.Timestamp, sources: list[str] | Non
         "lihkg": lambda: lihkg_job(settings, start),
         "naver": lambda: naver_job(settings, start),
         "daum": lambda: daum_job(settings, start, as_of),
-        "blind": lambda: blind_job(settings),
+        "moomoo": lambda: moomoo_job(settings, start),
+        "blind": lambda: blind_job(settings, start),
     }
     wanted = sources or list(dict.fromkeys(s for ex in settings.exchanges.values() for s in ex.sources))
     return [jobs[s]() for s in wanted]
@@ -186,7 +207,7 @@ def run_jobs(settings: Settings, jobs: list[SourceJob], run_id: str) -> dict[str
             if status in ("SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"):
                 # keep partial results from failed or timed-out runs too
                 items = list(client.dataset(info.default_dataset_id).iterate_items())
-                items = [i for i in items if i and not i.get("#error")]
+                items = drop_failed(source, items)   # failed-request records are dropped, but never silently
                 results[source] = items
                 archive(source, run_id, items)
                 meta_rows.append({"source": source, "actor_id": job.actor_id, "apify_run_id": rid, "status": status, "items": len(items), "run_id": run_id})
@@ -216,13 +237,43 @@ def collect_runs(settings: Settings, apify_runs: dict[str, str], run_id: str, wa
     return counts
 
 
+def count_failed(items: list[dict]) -> int:
+    """Number of cheerio-scraper failed-request records (``#error`` true) among the dataset items."""
+    return sum(1 for i in items if i and i.get("#error"))
+
+
+def drop_failed(source: str, items: list[dict]) -> list[dict]:
+    """Items without the failed-request records; logs a warning with their count (and a few urls)."""
+    failed = [i for i in items if i and i.get("#error")]
+    if failed:
+        urls = [i.get("url") for i in failed[:3]]
+        log.warning("%s: %d request(s) failed after all retries (#error records, dropped; data may be truncated), e.g. %s",
+                    source, len(failed), urls)
+    return [i for i in items if i and not i.get("#error")]
+
+
 def archive(source: str, run_id: str, items: list[dict]) -> Path:
+    """Write items to ``RAW/<source>/<run_id>.jsonl``; an existing file is never overwritten.
+
+    A second archive of the same run id (e.g. a repeated backfill) goes to ``<run_id>_2.jsonl``,
+    ``<run_id>_3.jsonl`` ... which ``load_raw`` merges with the first file (``<run_id>_<part>.jsonl``).
+    """
     d = RAW / source
     d.mkdir(parents=True, exist_ok=True)
-    p = d / f"{run_id}.jsonl"
-    with p.open("w", encoding="utf-8") as f:
-        for it in items:
-            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    payload = "".join(json.dumps(it, ensure_ascii=False) + "\n" for it in items)   # serialise first: no partial files
+    n = 1
+    while True:
+        p = d / (f"{run_id}.jsonl" if n == 1 else f"{run_id}_{n}.jsonl")
+        try:
+            f = p.open("x", encoding="utf-8")        # exclusive create: atomic check-and-claim
+        except FileExistsError:
+            n += 1
+            continue
+        with f:
+            f.write(payload)
+        break
+    if n > 1:
+        log.warning("%s: %s.jsonl already exists, archived as %s instead of overwriting", source, run_id, p.name)
     return p
 
 
@@ -250,16 +301,49 @@ def _chains(hi: float, lo: float, n: int) -> list[tuple[int, int | None]]:
     return [(int(b[i]), int(b[i + 1]) if i < n - 1 else None) for i in range(n)]
 
 
-def detect_gaps(posts: pd.DataFrame, start: pd.Timestamp, caps: dict[str, int], slack_h: float = 12) -> dict[str, list[str]]:
-    """Series that hit their page cap (post count at the cap) and stop well after the window start."""
-    gaps: dict[str, list[str]] = {}
-    for src, key in (("naver", "ticker"), ("telegram", "author_id")):
+GAP_SERIES = (("naver", "ticker"), ("telegram", "author_id"), ("daum", "ticker"))   # (source, series key column)
+
+
+def gap_reasons(posts: pd.DataFrame, start: pd.Timestamp, caps: dict[str, int], slack_h: float = 12,
+                late_h: float | None = 24) -> dict[str, dict[str, str]]:
+    """``{source: {series: reason}}`` for series that probably stop short of the window start.
+
+    ``cap_hit``    : post count at (>= 90% of) the page cap and the earliest post is > ``slack_h`` after the window start.
+    ``late_start``: the earliest in-window post is > ``late_h`` after the window start, whatever the count
+                    (a chain that died early, e.g. on a blocked page). ``late_h=None`` switches this off.
+    Both: ``cap_hit+late_start``. Series without any in-window post cannot be seen here."""
+    out: dict[str, dict[str, str]] = {}
+    for src, key in GAP_SERIES:
         p = posts[posts["source"] == src]
+        if p.empty:
+            continue
         stats = p.groupby(key)["ts_utc"].agg(["min", "size"])
+        cap = caps.get(src)
         for k, row in stats.iterrows():
-            if row["min"] > start + pd.Timedelta(hours=slack_h) and row["size"] >= 0.9 * caps[src]:
-                gaps.setdefault(src, []).append(str(k))
-    return gaps
+            why = []
+            if cap and row["min"] > start + pd.Timedelta(hours=slack_h) and row["size"] >= 0.9 * cap:
+                why.append("cap_hit")
+            if late_h is not None and row["min"] > start + pd.Timedelta(hours=late_h):
+                why.append("late_start")
+            if why:
+                out.setdefault(src, {})[str(k)] = "+".join(why)
+    return out
+
+
+def detect_gaps(posts: pd.DataFrame, start: pd.Timestamp, caps: dict[str, int], slack_h: float = 12,
+                late_h: float | None = 24) -> dict[str, list[str]]:
+    """Series with a coverage gap at the start of the window, as ``{source: [series, ...]}``.
+
+    Flags series that hit their page cap and stop well after the window start (``cap_hit``) and series
+    whose earliest in-window post is more than ``late_h`` hours after the window start (``late_start``,
+    a likely truncated chain), each logged with its reason (see ``gap_reasons`` for the reasons as data).
+    ``backfill_jobs`` consumes this dict and re-walks every listed naver/telegram series back from its
+    earliest known post, which is the right remedy for both reasons; other sources (daum) are only reported."""
+    found = gap_reasons(posts, start, caps, slack_h, late_h)
+    for src, series in found.items():
+        for k, why in series.items():
+            log.warning("coverage gap: %s %s (%s), window starts %s", src, k, why, start)
+    return {src: list(series) for src, series in found.items()}
 
 
 def page_caps(settings: Settings) -> dict[str, int]:

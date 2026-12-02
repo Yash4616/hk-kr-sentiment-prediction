@@ -7,8 +7,8 @@ from senti import pipeline
 def test_live_log_round_trip_and_check(tmp_path, monkeypatch):
     """A forecast logged by _log_live is scored by check() once the next bar exists (no dtype crash)."""
     monkeypatch.setattr(pipeline, "LIVE_FILE", tmp_path / "live.csv")
-    snap = pd.DataFrame([{"exchange": "HK", "symbol": "0700", "price": 100.0, "pred_price": 101.0, "pred_ret_pct": 1.0,
-                          "p_up": 0.6, "price_time_utc": pd.Timestamp("2026-12-02T08:00Z")}])
+    snap = pd.DataFrame([{"exchange": "HK", "symbol": "0700", "price": 100.5, "pred_price": 101.0, "pred_ret_pct": 1.0,
+                          "p_up": 0.6, "pred_base_price": 100.0, "pred_base_time_utc": pd.Timestamp("2026-12-02T08:00Z")}])
     latest = pd.DataFrame({"symbol": ["0700"]}).set_index("symbol")
     pipeline._log_live(snap, latest, pd.Timestamp("2026-12-02T09:00Z"))
     bars = pd.DataFrame({"symbol": ["0700", "0700"], "close_utc": pd.to_datetime(["2026-12-02T08:00Z", "2026-12-03T02:30Z"], utc=True),
@@ -16,11 +16,27 @@ def test_live_log_round_trip_and_check(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "fetch_bars", lambda *a, **k: bars)
     live = pipeline.check(None)
     row = live.iloc[0]
-    assert row["actual_price"] == 102.0 and row["dir_hit"] == 1.0 and abs(row["abs_err"] - 1.0) < 1e-9
-    assert row["target_close_utc"].startswith("2026-12-03T02:30")
+    # the base is the bar the model forecast from (100.0), not the later displayed price (100.5)
+    assert row["last_price"] == 100.0 and row["actual_price"] == 102.0 and row["dir_hit"] == 1.0
+    assert abs(row["abs_err"] - 1.0) < 1e-9 and row["target_close_utc"].startswith("2026-12-03T02:30")
     # a second run must not crash on the now-filled string column
-    pipeline._log_live(snap.assign(price_time_utc=pd.Timestamp("2026-12-03T02:30Z")), latest, pd.Timestamp("2026-12-03T03:00Z"))
+    pipeline._log_live(snap.assign(pred_base_time_utc=pd.Timestamp("2026-12-03T02:30Z")), latest, pd.Timestamp("2026-12-03T03:00Z"))
     assert len(pd.read_csv(pipeline.LIVE_FILE)) == 2
+
+
+def test_live_log_rerun_on_same_base_keeps_latest_forecast_and_zero_move_is_unscored(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "LIVE_FILE", tmp_path / "live.csv")
+    latest = pd.DataFrame({"symbol": ["0700"]}).set_index("symbol")
+    base = {"exchange": "HK", "symbol": "0700", "price": 100.0, "p_up": 0.6, "pred_base_price": 100.0,
+            "pred_base_time_utc": pd.Timestamp("2026-12-02T08:00Z")}
+    pipeline._log_live(pd.DataFrame([{**base, "pred_price": 99.0, "pred_ret_pct": -1.0}]), latest, pd.Timestamp("2026-12-02T08:30Z"))
+    pipeline._log_live(pd.DataFrame([{**base, "pred_price": 101.0, "pred_ret_pct": 1.0}]), latest, pd.Timestamp("2026-12-02T09:00Z"))
+    log_ = pd.read_csv(pipeline.LIVE_FILE)
+    assert len(log_) == 1 and log_["pred_price"].iloc[0] == 101.0
+    bars = pd.DataFrame({"symbol": ["0700"], "close_utc": pd.to_datetime(["2026-12-03T02:30Z"], utc=True), "c": [100.0]})
+    monkeypatch.setattr(pipeline, "fetch_bars", lambda *a, **k: bars)
+    live = pipeline.check(None)
+    assert live["actual_price"].iloc[0] == 100.0 and np.isnan(live["dir_hit"].iloc[0])
 
 
 def test_date_only_news_moved_to_end_of_day():
@@ -64,3 +80,19 @@ def test_telegram_exchange_from_item():
              {"post_id": "d/1", "ts": "2026-11-30T03:00:00+00:00", "text": "腾讯", "views": 10, "reactions": 0,
               "channel": "d", "subscribers": 1000, "url": "u"}]
     assert normalize_telegram(items)["exchange"].tolist() == ["KR", "HK"]
+
+
+def test_moomoo_normalizer_ticker_from_feed_unless_shared():
+    from senti.ingest.normalize import normalize_moomoo
+    items = [
+        {"kind": "post", "symbol": "0700", "post_id": "1", "ts": 1796190102, "text": "騰訊回購", "likes": 3, "comments": 1, "views": "50"},
+        {"kind": "reply", "symbol": "0700", "post_id": "1/9", "parent_id": "1", "ts": 1796195206, "text": "跟", "likes": 0},
+        # an index post carried by two stock feeds: ticker left to text matching
+        {"kind": "post", "symbol": "0700", "post_id": "2", "ts": 1796190000, "text": "恒指收跌", "likes": 0},
+        {"kind": "post", "symbol": "9988", "post_id": "2", "ts": 1796190000, "text": "恒指收跌", "likes": 0},
+    ]
+    df = normalize_moomoo(items)
+    assert df["post_id"].tolist() == ["1", "1/9", "2"]
+    assert df["ticker"].tolist()[:2] == ["0700", "0700"] and df["ticker"].isna().tolist()[2]
+    assert df["context"].tolist() == ["", "reply", ""]
+    assert df["ts_utc"].iloc[0] == pd.Timestamp("2026-12-02T05:41:42Z") and df["views"].iloc[0] == 50.0

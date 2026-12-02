@@ -198,6 +198,7 @@ def evaluate_daily(frame: pd.DataFrame, tz: str, min_train_days: int = 3, embarg
     if not splits:
         res = {"n": 0, "n_days": 0, "unit": "bps of return", "models": {}, "best_model": None, "model": None,
                "mae": float("nan"), "rmse": float("nan"), "hit_rate": float("nan"), "dm_test": None, "permutation": None,
+               "validated_edge": False,
                "note": f"Only {len(d)} rows have a realised next-day close, too few to run a walk-forward test, "
                        "so no daily accuracy can be reported."}
         return res, pd.DataFrame(columns=_OOS_COLS)
@@ -218,6 +219,9 @@ def evaluate_daily(frame: pd.DataFrame, tz: str, min_train_days: int = 3, embarg
         "mae": models[learned]["mae"], "rmse": models[learned]["rmse"], "hit_rate": models[learned]["hit_rate"],
         "dm_test": {"model": learned, "vs": "random_walk", "n_times": n_times, **dm},
         "permutation": _permutation(d, splits, X["ridge_all"], n_perm, seed) if n_perm else None,
+        # positions / direction votes only use the daily model if it beat the random walk significantly
+        "validated_edge": bool(models[learned]["rmse"] < models["random_walk"]["rmse"] and dm.get("stat", 0) < 0
+                               and dm.get("p", 1) < 0.05),
         "note": (f"Only {len(oos)} next-day forecasts over {n_days} trading days are available out of sample, "
                  "so these error, hit-rate and significance figures are indicative and cannot establish a real edge."),
     }

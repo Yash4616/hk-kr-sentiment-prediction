@@ -53,6 +53,17 @@ async function pageFunction(context) {
     });
 
     const depth = ud.depth || 0;
+    // A page in the middle of a chain was only requested because the previous page was still inside
+    // the window, so it must hold messages. An empty one means a block / rate limit / broken page,
+    // not the end of the history: fail the request so Apify retries it and records the failure.
+    // (?before=1 or lower is the genuine start of the channel.)
+    if (depth > 0 && items.length === 0) {
+        const before = parseInt((request.url.match(/[?&]before=(\d+)/) || [])[1], 10);
+        if (!(before <= 1)) {
+            throw new Error(`telegram ${ud.channel}: depth=${depth} page ?before=${before} returned no messages `
+                + `although the previous page was still inside the window (blocked, rate limited or truncated)`);
+        }
+    }
     // optional id boundary so several chains can cover disjoint id ranges in parallel
     const aboveStop = !ud.stopBeforeId || minId > ud.stopBeforeId;
     if (minId && oldest && new Date(oldest) >= new Date(ud.minTs) && depth < ud.maxPages && aboveStop) {

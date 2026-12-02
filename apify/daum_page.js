@@ -10,8 +10,10 @@ async function pageFunction(context) {
     if (ud.label === 'LIST') {
         let oldestDate = null;
         let inWindow = 0;
+        let rows = 0;
         const pending = [];
         $('a[id^="gLsbj_"]').each((i, a) => {
+            rows += 1;
             const row = $(a).closest('tr');
             const dt = row.find('td.datetime').text().trim();
             // "HH:MM" means today (KST); otherwise "YY.MM.DD"
@@ -28,6 +30,13 @@ async function pageFunction(context) {
         });
         await Promise.all(pending);
         const page = ud.page || 1;
+        // Page N>1 was only requested because page N-1 was still inside the window, so an empty list
+        // means a block / broken page, not the end of the board: fail the request so Apify retries it
+        // and records the failure instead of silently truncating the chain.
+        if (page > 1 && rows === 0) {
+            throw new Error(`daum ${ud.symbol}: list page ${page} has no posts although page ${page - 1} `
+                + `was still inside the window (blocked or truncated)`);
+        }
         if (oldestDate && oldestDate >= ud.minDate && page < ud.maxPages) {
             await context.enqueueRequest({
                 url: `${base}list?bbsId=stock&objCate2=2-${ud.symbol}&pageIndex=${page + 1}`,

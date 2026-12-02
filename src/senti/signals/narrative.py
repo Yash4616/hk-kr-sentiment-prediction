@@ -15,11 +15,6 @@ def _px(x: float, currency: str) -> str:
     return f"{x:,.0f}" if currency == "KRW" else f"{x:,.2f}"
 
 
-def ticker_narrative(r: dict, supports: list[dict], resistances: list[dict], window_days: int) -> str:
-    """The read-out as one paragraph (for the CSV)."""
-    return " ".join(text for _, text in narrative_items(r, supports, resistances, window_days))
-
-
 def narrative_items(r: dict, supports: list[dict], resistances: list[dict], window_days: int) -> list[tuple[str, str]]:
     """Labelled read-out lines: buzz, mood, positioning, crowd cost, levels, direction, forecast."""
     out: list[tuple[str, str]] = []

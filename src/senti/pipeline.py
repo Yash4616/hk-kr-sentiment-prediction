@@ -236,6 +236,8 @@ def snapshot(settings: Settings) -> pd.DataFrame:
             crowd_pos = crowd_positioning(p[["text_clean", "lang", "w"]], price)
             hold = p[p["holder_verified"].fillna(False).astype(bool)] if "holder_verified" in p else p.iloc[:0]
             s_hold = _decayed_mean(hold["ts_utc"], hold["sent"], hold["w"], as_of) if len(hold) >= 10 else np.nan
+            ins = p[(p["source"] == "blind") & (p["context"] == "insider")]
+            s_ins = float((ins["sent"] * ins["w"]).sum() / ins["w"].sum()) if len(ins) >= 3 else np.nan
             pr = latest.loc[t.symbol] if t.symbol in latest.index else None
             pred_ret = float(pr["pred_ret"]) if pr is not None else 0.0
             p_up = float(pr["p_up"]) if pr is not None else 0.5
@@ -282,6 +284,7 @@ def snapshot(settings: Settings) -> pd.DataFrame:
                 "direction_votes": json.dumps(votes), "daily_sigma_pct": sigma * 100,
                 **{f"crowd_{k}": v for k, v in crowd_pos.items()},
                 "holder_posts": int(len(hold)), "sent_holders": s_hold,
+                "insider_posts": int(len(ins)), "sent_insiders": s_ins,
             })
             items = narrative_items(row, lv["supports"], lv["resistances"], settings.window_days)
             row["narrative"] = " ".join(t for _, t in items)
@@ -376,6 +379,29 @@ def check(settings: Settings) -> pd.DataFrame:
         live.loc[i, "dir_hit"] = float((r["pred_price"] > r["last_price"]) == actual_up)
     live.to_csv(LIVE_FILE, index=False)
     return live
+
+
+# ---------------------------------------------------------------- analysis
+def analysis(settings: Settings) -> dict:
+    """Does chatter lead price? Lead/lag cross-correlations and a buzz-spike event study per exchange.
+
+    Reads bar_features.parquet; writes leadlag.json and events.json next to it. Only bars that
+    carry social data (window start + 1 day on) are used."""
+    from senti.features import leadlag as ll
+
+    as_of = _as_of_path()
+    feat = pd.read_parquet(PROCESSED / "bar_features.parquet")
+    start, _ = apify_runner.window(settings, as_of)
+    cutoff = start + pd.Timedelta(days=1)
+    lead, events = {}, {}
+    for ex_code, ex in settings.exchanges.items():
+        lead[ex_code] = ll.lead_lag(feat, ex_code, ex.sources, cutoff)
+        events[ex_code] = ll.event_study(feat, ex_code, cutoff, ex.tz)
+        log.info("%s lead/lag: %s", ex_code, lead[ex_code]["verdict"])
+        log.info("%s events (%d): %s", ex_code, events[ex_code]["n_events"], events[ex_code]["verdict"])
+    for name, payload in (("leadlag.json", lead), ("events.json", events)):
+        (PROCESSED / name).write_text(json.dumps(ll.jsonable(payload), ensure_ascii=False, allow_nan=False, indent=1), encoding="utf-8")
+    return {"leadlag": lead, "events": events}
 
 
 def report(settings: Settings):

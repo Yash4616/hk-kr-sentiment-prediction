@@ -39,11 +39,20 @@ def window(settings: Settings, as_of: pd.Timestamp) -> tuple[pd.Timestamp, pd.Ti
     return end - pd.Timedelta(days=settings.window_days), end
 
 
-def telegram_job(settings: Settings, start: pd.Timestamp) -> SourceJob:
+def telegram_channels(settings: Settings) -> dict[str, str]:
+    """channel -> exchange, for every exchange that lists telegram as a source."""
+    chans = settings.raw["sources"]["telegram"]["channels"]
+    if isinstance(chans, list):                       # older single-exchange config
+        chans = {"HK": chans}
+    return {c: ex for ex, lst in chans.items() if "telegram" in settings.exchanges[ex].sources for c in lst}
+
+
+def telegram_job(settings: Settings, start: pd.Timestamp, exchanges: list[str] | None = None) -> SourceJob:
     cfg = settings.raw["sources"]["telegram"]
     urls = [
-        {"url": f"https://t.me/s/{ch}", "userData": {"channel": ch, "minTs": start.isoformat(), "maxPages": cfg["max_pages_per_channel"], "depth": 0}}
-        for ch in cfg["channels"]
+        {"url": f"https://t.me/s/{ch}", "userData": {"channel": ch, "exchange": ex, "minTs": start.isoformat(),
+                                                    "maxPages": cfg["max_pages_per_channel"], "depth": 0}}
+        for ch, ex in telegram_channels(settings).items() if exchanges is None or ex in exchanges
     ]
     return SourceJob("telegram", settings.raw["apify"]["cheerio_actor"], {
         "startUrls": urls,
@@ -122,6 +131,22 @@ def lihkg_job(settings: Settings, start: pd.Timestamp) -> SourceJob:
     })
 
 
+def blind_job(settings: Settings) -> SourceJob:
+    cfg = settings.raw["sources"]["blind"]
+    urls = [
+        {"url": f"https://www.teamblind.com/kr/company/{name}/posts",
+         "userData": {"label": "LIST", "symbol": str(sym), "company": name, "page": 1, "maxPages": cfg["max_list_pages"]}}
+        for sym, name in cfg["companies"].items()
+    ]
+    return SourceJob("blind", settings.raw["apify"]["cheerio_actor"], {
+        "startUrls": urls,
+        "pageFunction": _page_fn("blind_page.js"),
+        "proxyConfiguration": {"useApifyProxy": True},
+        "maxConcurrency": 6,
+        "maxRequestRetries": 3,
+    })
+
+
 def build_jobs(settings: Settings, as_of: pd.Timestamp, sources: list[str] | None = None) -> list[SourceJob]:
     start, _ = window(settings, as_of)
     jobs = {
@@ -129,8 +154,9 @@ def build_jobs(settings: Settings, as_of: pd.Timestamp, sources: list[str] | Non
         "lihkg": lambda: lihkg_job(settings, start),
         "naver": lambda: naver_job(settings, start),
         "daum": lambda: daum_job(settings, start, as_of),
+        "blind": lambda: blind_job(settings),
     }
-    wanted = sources or [s for ex in settings.exchanges.values() for s in ex.sources]
+    wanted = sources or list(dict.fromkeys(s for ex in settings.exchanges.values() for s in ex.sources))
     return [jobs[s]() for s in wanted]
 
 
@@ -279,7 +305,7 @@ def backfill_jobs(settings: Settings, as_of: pd.Timestamp, posts: pd.DataFrame, 
             lo_have = int(c["mid"].min())
             est_start = int(lo_have - rate * (c["ts_utc"].min() - start).total_seconds() * 1.15)
             for hi, stop in _chains(lo_have, max(1, est_start), max(2, n_chains // 2)):
-                ud = {"channel": ch, "minTs": start.isoformat(), "maxPages": 400, "depth": 0}
+                ud = {"channel": ch, "exchange": telegram_channels(settings).get(ch, "HK"), "minTs": start.isoformat(), "maxPages": 400, "depth": 0}
                 if stop:
                     ud["stopBeforeId"] = stop
                 urls.append({"url": f"https://t.me/s/{ch}?before={hi}", "userData": ud})

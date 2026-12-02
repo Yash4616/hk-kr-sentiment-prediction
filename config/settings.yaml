@@ -52,7 +52,7 @@ exchanges:
     tz: Asia/Seoul
     currency: KRW
     sessions: [["09:00", "15:30"]]
-    sources: [naver, daum]
+    sources: [naver, telegram, daum, blind]
     market_words: [코스피, 주가, 주식, 매수, 매도]
     tickers:
       - symbol: "005930"
@@ -83,8 +83,11 @@ exchanges:
 
 sources:
   telegram:
-    # public Chinese-language finance channels with daily HK large-cap coverage
-    channels: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin]
+    channels:
+      # public Chinese-language finance channels with daily HK large-cap coverage
+      HK: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin]
+      # Korean stock research / market-flash channels widely followed by retail investors
+      KR: [YeouidoStory2, corevalue, growthresearch, easobi, sejongdata2013, shinhanresearch, jake8lee, eugene2team]
     max_pages_per_channel: 400
   lihkg:
     category_id: 15          # 財經台
@@ -96,6 +99,10 @@ sources:
     max_pages_per_ticker: 450
   daum:
     max_list_pages_per_ticker: 40
+  blind:
+    # company boards on teamblind.com/kr; authors are verified employees
+    companies: {"005930": 삼성전자, "000660": SK하이닉스, "373220": LG에너지솔루션, "005380": 현대자동차, "035420": 네이버}
+    max_list_pages: 8
 
 news:
   results_per_query: 15

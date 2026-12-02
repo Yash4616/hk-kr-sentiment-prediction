@@ -73,6 +73,16 @@ def snapshot(verbose: bool = True):
 
 
 @app.command()
+def analysis(verbose: bool = True):
+    """Lead/lag of sentiment against price and the buzz-spike event study (writes leadlag.json and events.json)."""
+    res = pipeline.analysis(_setup(verbose))
+    for ex, r in res["leadlag"].items():
+        typer.echo(f"{ex} lead/lag: {r['verdict']}")
+    for ex, r in res["events"].items():
+        typer.echo(f"{ex} events ({r['n_events']}): {r['verdict']}")
+
+
+@app.command()
 def report(verbose: bool = True):
     """Render the self-contained HTML report."""
     typer.echo(f"report: {pipeline.report(_setup(verbose))}")
@@ -98,6 +108,7 @@ def run_all(as_of: str = "now", skip_scrape: bool = False, no_model: bool = Fals
     pipeline.score(s, use_model=not no_model)
     pipeline.features(s)
     pipeline.model(s, n_perm=n_perm)
+    pipeline.analysis(s)
     pipeline.snapshot(s)
     typer.echo(f"report: {pipeline.report(s)}")
 

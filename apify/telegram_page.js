@@ -38,6 +38,7 @@ async function pageFunction(context) {
         items.push({
             source: 'telegram',
             channel: ud.channel,
+            exchange: ud.exchange || 'HK',
             post_id: dataPost,
             ts: ts,
             text: $('<div>' + (m.find('.tgme_widget_message_text').first().html() || '').replace(/<br\s*\/?>/gi, '\n') + '</div>').text(),

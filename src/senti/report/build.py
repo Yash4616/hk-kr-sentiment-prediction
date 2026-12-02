@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,11 +46,11 @@ EXCHANGES: dict[str, dict[str, Any]] = {
         venue="KRX",
         tz="KST",
         offset=9,
-        sources=["naver", "daum"],
+        sources=["naver", "telegram", "daum", "blind"],
         currency="KRW",
     ),
 }
-SOURCE_LABEL = {"lihkg": "LIHKG", "telegram": "Telegram", "naver": "Naver", "daum": "Daum", "news": "News"}
+SOURCE_LABEL = {"lihkg": "LIHKG", "telegram": "Telegram", "naver": "Naver", "daum": "Daum", "blind": "Blind", "news": "News"}
 MODEL_ORDER = ["random_walk", "momentum", "ridge_price", "ridge_all", "lgbm_all"]
 MODEL_LABEL = {
     "random_walk": "Random walk",
@@ -1131,6 +1132,10 @@ def _crowd_ctx(r, currency: str) -> list[dict]:
         rows.append(dict(k="Crowd cost basis", v=fmt_price(cb, currency), cls="neu", note=f"{ncb} quoted entry prices"))
         if math.isfinite(pnl):
             rows.append(dict(k="Crowd P&L at last price", v=fmt_pct(pnl, 1, sign=True), cls=_sign_cls(pnl), note="pain line distance"))
+    si, ni_ = _f(r.get("sent_insiders")), int(_f(r.get("insider_posts"), 0))
+    if math.isfinite(si):
+        rows.append(dict(k="Employee (insider) mood", v=fmt_num(si, 2, sign=True), cls=_sign_cls(si if abs(si) >= 0.05 else 0.0),
+                         note=f"{ni_} Blind posts by the company's own staff"))
     sh, nh = _f(r.get("sent_holders")), int(_f(r.get("holder_posts"), 0))
     if math.isfinite(sh):
         rows.append(dict(k="Verified holders' mood", v=fmt_num(sh, 2, sign=True), cls=_sign_cls(sh if abs(sh) >= 0.05 else 0.0),
@@ -1226,6 +1231,235 @@ def _takeaways(boards: dict[str, list[dict]], val: dict[str, dict]) -> list[dict
 
 
 # ---------------------------------------------------------------------------------------
+# "Does chatter lead price?": lead/lag chart, event study and examples
+# ---------------------------------------------------------------------------------------
+C_ACCENT = "#1757ac"
+SRC_COLOR = {  # the same hues as the source chips in the page header
+    "lihkg": "#257de0", "telegram": "#f2a600", "naver": "#6a4ce2", "daum": "#ee7fac", "blind": "#1f9d8f", "news": "#6f7c8b",
+}
+_MINUS_RE = re.compile(r"(?<![\w.])-(?=\d)")
+
+
+def _pretty(text: Any) -> str:
+    """Typographic minus for the numbers inside a sentence that was written with an ASCII hyphen."""
+    return _MINUS_RE.sub("−", str(text or "").strip())
+
+
+def _rgba(hex_colour: str, alpha: float) -> str:
+    h = hex_colour.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
+
+
+def _series_label(name: str) -> str:
+    return "Social, all sources" if name == "social" else SOURCE_LABEL.get(name, str(name).title())
+
+
+def _lag_txt(k: int) -> str:
+    return "0" if k == 0 else _minus(f"{k:+d}")
+
+
+def _peak(lags: list[int], vals: list[float], direction: int) -> tuple[int, float] | None:
+    """Lag with the largest |corr| among k > 0 (direction +1) or k < 0 (direction -1)."""
+    best: tuple[int, float] | None = None
+    for k, v in zip(lags, vals):
+        if k * direction > 0 and math.isfinite(v) and (best is None or abs(v) > abs(best[1])):
+            best = (k, v)
+    return best
+
+
+def _leadlag_series(r: dict) -> tuple[list[int], list[tuple[str, list[float]]]]:
+    lags = [int(_f(k, 0)) for k in (r.get("lags") or [])]
+    raw = r.get("series") if isinstance(r.get("series"), dict) else {}
+    out = []
+    for name, vals in raw.items():
+        if isinstance(vals, list) and len(vals) == len(lags):
+            v = [_f(x) for x in vals]
+            if any(math.isfinite(x) for x in v):
+                out.append((str(name), v))
+    return lags, out
+
+
+def _leadlag_fig(r: dict) -> go.Figure | None:
+    lags, series = _leadlag_series(r)
+    if not lags or not series:
+        return None
+    band, boot = _f(r.get("band")), _f(r.get("bootstrap95"))
+    social = dict(series).get("social")
+    top = max([abs(x) for _, v in series for x in v if math.isfinite(x)] + [band if math.isfinite(band) else 0.0, boot if math.isfinite(boot) else 0.0, 0.2])
+    lim = top * 1.45
+    fig = go.Figure(layout=_layout(margin=dict(l=62, r=20, t=40, b=58), hovermode="x unified"))
+    xr = [min(lags) - 0.5, max(lags) + 0.5]
+    if math.isfinite(band):
+        fig.add_hrect(y0=-band, y1=band, fillcolor="rgba(138,148,161,0.20)", line_width=0, layer="below")
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", name="Noise band (95%)", line=dict(color="rgba(138,148,161,0.45)", width=10), hoverinfo="skip"))
+    if math.isfinite(boot):
+        for i, sgn in enumerate((1, -1)):
+            fig.add_trace(go.Scatter(x=xr, y=[sgn * boot, sgn * boot], mode="lines", name="Shuffled-sentiment limit", showlegend=(i == 0), line=dict(color=C_INK2, width=1.2, dash="dot"), hoverinfo="skip"))
+    dashes = iter(["solid", "dash"])
+    for name, vals in series:
+        is_social, is_news = name == "social", name == "news"
+        fig.add_trace(go.Scatter(
+            x=lags, y=[v if math.isfinite(v) else None for v in vals], mode="lines", name=_series_label(name),
+            meta=dict(role="ink") if is_social else None,
+            line=dict(color=C_INK if is_social else SRC_COLOR.get(name, C_BLUE), width=3.2 if is_social else 2,
+                      dash="solid" if is_social else ("dot" if is_news else next(dashes, "dashdot"))),
+            hovertemplate="%{y:+.2f}<extra>" + _series_label(name) + "</extra>",
+        ))
+    if social:  # mark the strongest points of the combined series: the best lag each way and the same bar
+        thr = max(band if math.isfinite(band) else 0.0, boot if math.isfinite(boot) else 0.0)
+        marks = [p for p in (_peak(lags, social, -1), _peak(lags, social, 1)) if p]
+        if 0 in lags and math.isfinite(social[lags.index(0)]) and abs(social[lags.index(0)]) > thr:
+            marks.append((0, social[lags.index(0)]))
+        if marks:
+            fig.add_trace(go.Scatter(
+                x=[k for k, _ in marks], y=[v for _, v in marks], mode="markers+text", name="Strongest points", showlegend=False, meta=dict(role="ring"),
+                text=[_minus(f"{v:+.2f}") for _, v in marks], textposition=["top center" if v >= 0 else "bottom center" for _, v in marks], textfont=dict(size=11),
+                marker=dict(symbol="diamond", size=11, color=C_ACCENT, line=dict(color=C_SURFACE, width=2)), hoverinfo="skip",
+            ))
+    _axes(fig)
+    fig.update_xaxes(
+        title_text="Lag k in hourly bars", range=xr, tickmode="array", tickvals=lags, ticktext=[_lag_txt(k) for k in lags], showgrid=False,
+    )
+    fig.update_yaxes(title_text="Correlation of sentiment change with return", range=[-lim, lim], zeroline=True, zerolinecolor=C_AXIS, tickformat="+.1f")
+    fig.add_vline(x=0, line=dict(color=C_AXIS, width=1.5), name="ref")
+    fig.add_annotation(xref="x", x=0.25, yref="paper", y=1.0, xanchor="left", yanchor="top", showarrow=False, text="sentiment leads →", font=dict(size=12))
+    fig.add_annotation(xref="x", x=-0.25, yref="paper", y=1.0, xanchor="right", yanchor="top", showarrow=False, text="← price leads", font=dict(size=12))
+    return fig
+
+
+def _leadlag_rows(r: dict) -> list[dict]:
+    """Table view of the chart: the strongest correlation each way and in the same bar, per series."""
+    lags, series = _leadlag_series(r)
+    band = _f(r.get("band"), 0.0)
+    nulls = r.get("bootstrap95_by_series") if isinstance(r.get("bootstrap95_by_series"), dict) else {}
+    rows = []
+    for name, vals in series:
+        thr = max(band, _f(nulls.get(name), _f(r.get("bootstrap95"), 0.0)))
+
+        def cell(p: tuple[int, float] | None) -> dict | None:
+            if not p:
+                return None
+            return dict(txt=f"k {_lag_txt(p[0])}: {fmt_num(p[1], 2, sign=True)}", sig=abs(p[1]) > thr)
+
+        same = (0, vals[lags.index(0)]) if 0 in lags and math.isfinite(vals[lags.index(0)]) else None
+        rows.append(dict(
+            label=_series_label(name), color="var(--ink)" if name == "social" else SRC_COLOR.get(name, C_BLUE),
+            behind=cell(_peak(lags, vals, -1)), same=cell(same), ahead=cell(_peak(lags, vals, 1)),
+        ))
+    return rows
+
+
+def _events_fig(r: dict) -> go.Figure | None:
+    h = [int(_f(x, 0)) for x in (r.get("h") or [])]
+    if not h:
+        return None
+    fig = go.Figure(layout=_layout(margin=dict(l=62, r=20, t=40, b=58), hovermode="x unified"))
+    drawn = 0
+    for key, colour, glyph, word in (("bull", C_BULL, "▲", "Bullish"), ("bear", C_BEAR, "▼", "Bearish")):
+        s = r.get(key) if isinstance(r.get(key), dict) else {}
+        n = int(_f(s.get("n"), 0))
+        mean, lo, hi = ([_f(x) * 100 for x in (s.get(k) or [])] for k in ("mean", "lo", "hi"))
+        n_h = s.get("n_by_h")
+        if isinstance(n_h, list) and len(n_h) == len(h) == len(mean):  # no line where fewer than 2 spikes still have a price path
+            nan = float("nan")
+            few = [_f(x, 0.0) < 2 for x in n_h]
+            mean = [nan if f else v for v, f in zip(mean, few)]
+            lo = [nan if f else v for v, f in zip(lo, few)] if len(lo) == len(h) else lo
+            hi = [nan if f else v for v, f in zip(hi, few)] if len(hi) == len(h) else hi
+        if n == 0 or len(mean) != len(h) or not any(math.isfinite(m) for m in mean):
+            continue
+        drawn += 1
+        if len(lo) == len(h) and len(hi) == len(h) and any(math.isfinite(x) for x in lo):
+            fig.add_trace(go.Scatter(x=h, y=[None if not math.isfinite(v) else v for v in hi], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip"))
+            fig.add_trace(go.Scatter(
+                x=h, y=[None if not math.isfinite(v) else v for v in lo], mode="lines", line=dict(width=0), fill="tonexty",
+                fillcolor=_rgba(colour, 0.16), showlegend=False, hoverinfo="skip",
+            ))
+        fig.add_trace(go.Scatter(
+            x=h, y=[None if not math.isfinite(v) else v for v in mean], mode="lines+markers", name=f"{glyph} {word} spikes (n={n})",
+            line=dict(color=colour, width=2.4), marker=dict(size=7, color=colour, line=dict(color=C_SURFACE, width=1.5)), meta=dict(role="ring"),
+            customdata=[[lo[i] if i < len(lo) else float("nan"), hi[i] if i < len(hi) else float("nan")] for i in range(len(h))],
+            hovertemplate="%{y:+.2f}%  (95% interval %{customdata[0]:+.2f}% to %{customdata[1]:+.2f}%)<extra>" + f"{word} spikes" + "</extra>",
+        ))
+    if not drawn:
+        return None
+    base = [_f(x) * 100 for x in (r.get("baseline") or [])]
+    if len(base) == len(h) and any(math.isfinite(x) for x in base):
+        fig.add_trace(go.Scatter(
+            x=h, y=[None if not math.isfinite(v) else v for v in base], mode="lines", name="Any bar (baseline)", meta=dict(role="ink"),
+            line=dict(color=C_INK2, width=2, dash="dash"), hovertemplate="%{y:+.2f}%<extra>Any bar</extra>",
+        ))
+    _axes(fig)
+    fig.update_xaxes(title_text="Bars after the spike bar's close", tickmode="array", tickvals=h, showgrid=False)
+    fig.update_yaxes(title_text="Average cumulative return (%)", zeroline=True, zerolinecolor=C_AXIS, ticksuffix="%", tickformat="+.1f")
+    return fig
+
+
+def _example_rows(examples: Any) -> list[dict]:
+    rows = []
+    for e in (examples if isinstance(examples, list) else [])[:5]:
+        if not isinstance(e, dict):
+            continue
+        sent, ret = _f(e.get("sent")), _f(e.get("ret_6h_pct"))
+        rows.append(dict(
+            symbol=str(e.get("symbol", "")), time=str(e.get("time_local", "")), mentions=fmt_int(e.get("mentions")),
+            sent=fmt_num(sent, 2, sign=True), sent_cls=_cls("Bullish" if sent > 0.05 else "Bearish" if sent < -0.05 else "Neutral"),
+            ret=fmt_pct(ret, 2, sign=True), ret_cls=_sign_cls(ret), ret_glyph=_move_glyph(ret),
+        ))
+    return rows
+
+
+def _chatter_json(path: Path, what: str) -> tuple[dict, str]:
+    """(content, notice). A missing or unreadable file gives an empty dict and a visible notice."""
+    if not path.exists():
+        return {}, f"{what} ({path.name}) has not been written yet. Run `python -m senti analysis` to create it."
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}, f"{what} ({path.name}) could not be read."
+    return (data, "") if isinstance(data, dict) else ({}, f"{what} ({path.name}) is not in the expected format.")
+
+
+def _chatter_context(processed_dir: Path, figs: Figs) -> dict:
+    """Everything the template needs for the "Does chatter lead price?" tab; never raises on bad input."""
+    ll_data, ll_note = _chatter_json(Path(processed_dir) / "leadlag.json", "The lead/lag result")
+    ev_data, ev_note = _chatter_json(Path(processed_dir) / "events.json", "The event study")
+    blocks = []
+    for ex, cfg in EXCHANGES.items():
+        b: dict[str, Any] = dict(ex=ex, label=cfg["label"], ll=None, ev=None, ll_note="", ev_note="")
+        r = ll_data.get(ex)
+        if isinstance(r, dict):
+            try:
+                fig = _leadlag_fig(r)
+                band, boot = _f(r.get("band")), _f(r.get("bootstrap95"))
+                b["ll"] = dict(
+                    verdict=_pretty(r.get("verdict")), rows=_leadlag_rows(r), n_times=fmt_int(r.get("n_times")),
+                    band=fmt_num(band, 2), boot=fmt_num(boot, 2),
+                    fig=figs.add(f"fig-leadlag-{ex}", fig, 400, f"{cfg['label']} cross-correlation of sentiment change and return by lag") if fig else None,
+                )
+            except Exception as exc:  # malformed content: say so, keep the rest of the page
+                b["ll_note"] = f"The lead/lag result for {cfg['label']} could not be drawn ({type(exc).__name__})."
+        elif ll_data:
+            b["ll_note"] = f"leadlag.json has no result for {cfg['label']}."
+        r = ev_data.get(ex)
+        if isinstance(r, dict):
+            try:
+                fig = _events_fig(r)
+                bull, bear = (r.get(k) if isinstance(r.get(k), dict) else {} for k in ("bull", "bear"))
+                b["ev"] = dict(
+                    verdict=_pretty(r.get("verdict")), examples=_example_rows(r.get("examples")),
+                    n_bull=int(_f(bull.get("n"), 0)), n_bear=int(_f(bear.get("n"), 0)),
+                    fig=figs.add(f"fig-events-{ex}", fig, 400, f"{cfg['label']} average cumulative return after bullish and bearish buzz spikes") if fig else None,
+                )
+            except Exception as exc:
+                b["ev_note"] = f"The event study for {cfg['label']} could not be drawn ({type(exc).__name__})."
+        elif ev_data:
+            b["ev_note"] = f"events.json has no result for {cfg['label']}."
+        blocks.append(b)
+    return dict(blocks=blocks, any=any(b["ll"] or b["ev"] for b in blocks), notes=[n for n in (ll_note, ev_note) if n])
+
+
+# ---------------------------------------------------------------------------------------
 # entry point
 # ---------------------------------------------------------------------------------------
 def build_report(processed_dir: Path, out_path: Path) -> Path:
@@ -1264,6 +1498,7 @@ def build_report(processed_dir: Path, out_path: Path) -> Path:
         for ex in EXCHANGES
     }
     overview_fig = figs.add("fig-forecast", _forecast_fig(boards), 330, "Next-bar forecast change for every ticker") if any(boards.values()) else None
+    chatter = _chatter_context(processed_dir, figs)
 
     if as_of is not None:
         as_of_ctx = dict(
@@ -1292,6 +1527,7 @@ def build_report(processed_dir: Path, out_path: Path) -> Path:
         validation=val,
         live=_live_context(d),
         sent_check=_sentiment_check(d),
+        chatter=chatter,
         figs_json=Markup(figs.dumps()),
         plotly_js=Markup(plotly.offline.get_plotlyjs()),
         has_data=any(boards.values()),

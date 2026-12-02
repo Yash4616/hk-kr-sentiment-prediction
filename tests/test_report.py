@@ -196,3 +196,84 @@ def test_report_accepts_string_paths_and_creates_parent_dirs(tmp_path):
     processed = make_processed(tmp_path / "processed")
     out = build_report(str(processed), str(tmp_path / "a" / "b" / "r.html"))
     assert out.exists() and out.suffix == ".html"
+
+
+# ---------------------------------------------------------------- "Does chatter lead price?"
+def _chatter_html(html: str) -> str:
+    start = html.index('id="chatter"')
+    return html[start: html.index('id="method"', start)]
+
+
+def test_chatter_tab_renders_between_validation_and_method(default_report):
+    processed, html = default_report
+    assert (processed / "leadlag.json").exists() and (processed / "events.json").exists()
+    assert html.index('data-tab="validation"') < html.index('data-tab="chatter"') < html.index('data-tab="method"')
+    assert html.index('id="validation"') < html.index('id="chatter"') < html.index('id="method"')
+    sec = _chatter_html(html)
+    assert "<h2>Does chatter lead price?</h2>" in sec
+    for ex in ("HK", "KR"):
+        assert f'id="fig-leadlag-{ex}"' in sec and f'id="fig-events-{ex}"' in sec
+    # chart annotations travel inside the figure JSON
+    assert "sentiment leads" in html and "price leads" in html
+    assert "has not been written yet" not in sec
+
+
+def test_chatter_verdicts_and_examples_are_shown(default_report):
+    processed, html = default_report
+    sec = _chatter_html(html)
+    ll = json.loads((processed / "leadlag.json").read_text(encoding="utf-8"))
+    ev = json.loads((processed / "events.json").read_text(encoding="utf-8"))
+    for ex in ("HK", "KR"):
+        assert ll[ex]["verdict"].replace("-", "−") in sec
+        assert ev[ex]["verdict"].replace("-", "−") in sec
+        for e in ev[ex]["examples"]:
+            assert f'<span class="code">{e["symbol"]}</span>' in sec
+            assert e["time_local"] in sec
+    assert "Strongest correlation in each direction" in sec
+
+
+def test_chatter_section_renders_without_the_files(tmp_path):
+    processed, html = _build(tmp_path, with_analysis=False)
+    assert not (processed / "leadlag.json").exists() and not (processed / "events.json").exists()
+    sec = _chatter_html(html)
+    assert "The lead/lag result (leadlag.json) has not been written yet" in sec
+    assert "The event study (events.json) has not been written yet" in sec
+    assert 'id="fig-leadlag-HK"' not in html and 'id="fig-events-KR"' not in html
+    for symbol, *_ in TICKERS:  # the rest of the report is untouched
+        assert f'data-symbol="{symbol}"' in html
+
+
+def test_chatter_section_with_only_one_file(tmp_path):
+    processed = make_processed(tmp_path / "processed")
+    (processed / "events.json").unlink()
+    sec = _chatter_html(build_report(processed, tmp_path / "r.html").read_text(encoding="utf-8"))
+    assert 'id="fig-leadlag-HK"' in sec and 'id="fig-events-HK"' not in sec
+    assert "The event study (events.json) has not been written yet" in sec
+    assert "The event study was not written for this exchange" in sec or "has not been written yet" in sec
+
+
+def test_chatter_section_survives_unreadable_or_partial_files(tmp_path):
+    processed = make_processed(tmp_path / "processed")
+    (processed / "leadlag.json").write_text("{not json", encoding="utf-8")
+    ev = json.loads((processed / "events.json").read_text(encoding="utf-8"))
+    del ev["KR"]
+    ev["HK"]["bull"].update(n=0, mean=[None] * 12, lo=[None] * 12, hi=[None] * 12)
+    ev["HK"]["bear"].update(n=0, mean=[None] * 12, lo=[None] * 12, hi=[None] * 12)
+    ev["HK"]["baseline"] = [None] * 12
+    ev["HK"]["examples"] = [{"symbol": "0700", "time_local": None, "mentions": None, "sent": None, "ret_6h_pct": None}, "junk"]
+    (processed / "events.json").write_text(json.dumps(ev), encoding="utf-8")
+    sec = _chatter_html(build_report(processed, tmp_path / "r.html").read_text(encoding="utf-8"))
+    assert "leadlag.json) could not be read" in sec
+    assert "events.json has no result for South Korea" in sec
+    assert "No buzz spike met the rule, so there is nothing to plot" in sec
+    assert 'id="fig-events-HK"' not in sec
+
+
+def test_chatter_text_from_the_files_is_escaped(tmp_path):
+    processed = make_processed(tmp_path / "processed")
+    ll = json.loads((processed / "leadlag.json").read_text(encoding="utf-8"))
+    ll["HK"]["verdict"] = "<script>alert('x')</script> price leads"
+    (processed / "leadlag.json").write_text(json.dumps(ll), encoding="utf-8")
+    html = build_report(processed, tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "<script>alert" not in html
+    assert "&lt;script&gt;alert" in html

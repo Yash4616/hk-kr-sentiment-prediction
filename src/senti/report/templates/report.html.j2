@@ -37,6 +37,7 @@
   --src-telegram: #f2a600;
   --src-naver: #6a4ce2;
   --src-daum: #ee7fac;
+  --src-blind: #7c8a99;
   --src-news: #6f7c8b;
 
   --rail: #b7c4d6;
@@ -66,6 +67,7 @@
     --src-lihkg: #338ced;
     --src-naver: #9887ef;
     --src-daum: #e24d8b;
+    --src-blind: #9aa8b6;
     --rail: #3a4757;
     --heat-mid: #2a323b;
     --code-bg: #e8edf2;
@@ -343,6 +345,16 @@ dl.readout dd { margin: 0; }
 .prose li + li { margin-top: 6px; }
 .prose .warn-box { margin-top: 26px; padding: 14px 16px; border-left: 4px solid var(--warn); background: var(--warn-wash); border-radius: 0 8px 8px 0; }
 
+/* does chatter lead price? */
+.route .nav-short { display: none; }
+@media (max-width: 760px) { .route .nav-full { display: none; } .route .nav-short { display: inline; } }
+.cl-sig { font-weight: 700; color: var(--ink); background: var(--accent-wash); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.cl-card { min-width: 0; }
+.cl-tab td { white-space: nowrap; }
+.cl-tab .swatch { margin-right: 8px; }
+.cl-verdict { margin: 8px 0 12px; font-size: 15px; max-width: 70ch; }
+.cl-note { margin-top: 8px; }
+
 footer { border-top: 1px solid var(--line); background: var(--surface); padding: 20px 0 30px; color: var(--ink-2); font-size: 13px; }
 footer p { max-width: 90ch; }
 
@@ -408,6 +420,7 @@ footer p { max-width: 90ch; }
       <li><a role="tab" href="#hk" data-tab="hk" title="Hong Kong"><span class="stop-dot"></span>HK</a></li>
       <li><a role="tab" href="#kr" data-tab="kr" title="South Korea"><span class="stop-dot"></span>KR</a></li>
       <li><a role="tab" href="#validation" data-tab="validation"><span class="stop-dot"></span>Validation</a></li>
+      <li><a role="tab" href="#chatter" data-tab="chatter" title="Does chatter lead price?"><span class="stop-dot"></span><span class="nav-full">Does chatter lead price?</span><span class="nav-short">Lead / lag</span></a></li>
       <li><a role="tab" href="#method" data-tab="method"><span class="stop-dot"></span>Method</a></li>
     </ol>
   </div>
@@ -826,6 +839,99 @@ footer p { max-width: 90ch; }
           {% else %}<p class="notice">No hand-labelled accuracy check was recorded for this exchange.</p>{% endif %}
         </div>
         {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ------------------------------------------------------------- chatter #}
+<section class="panel" id="chatter" role="tabpanel" aria-label="Does chatter lead price?">
+  <div class="wrap">
+    <div class="ph">
+      <h2>Does chatter lead price?</h2>
+      <p>Two checks on whether what retail investors write moves ahead of the hourly price or only follows it. Both are small-sample diagnostics on the same 10-day window as the rest of the page, so read each result next to its noise level and not as a forecast.</p>
+    </div>
+
+    {% for note in chatter.notes %}<p class="notice cl-note">{{ note }}</p>{% endfor %}
+
+    {% for b in chatter.blocks %}
+    <div class="ex-block">
+      <h3>{{ b.label }}</h3>
+      <div class="cols2">
+        <figure class="surface fig-card cl-card" style="margin: 0">
+          <h4>Does sentiment move before price?</h4>
+          {% if b.ll %}
+          <p class="cl-verdict">{{ b.ll.verdict }}</p>
+          <p class="cap">Correlation between the change in sentiment and the hourly return, pooled over the five tickers. Right of zero the sentiment change comes first, left of zero the price move comes first. The grey band is the noise range: correlations inside it cannot be told from chance.</p>
+          {% if b.ll.fig %}{{ b.ll.fig }}{% else %}<p class="notice">There was no usable series to plot.</p>{% endif %}
+          <p class="sm" style="margin-top: 6px">Noise band &plusmn;{{ b.ll.band }} (95%, from {{ b.ll.n_times }} bar times, since the five stocks move together). Dotted limit &plusmn;{{ b.ll.boot }}: the 95th percentile when each stock's sentiment is shifted by a random offset, 500 times.</p>
+          {% if b.ll.rows %}
+          <div class="tablewrap" style="margin-top: 10px; border: 0">
+            <table class="mt cl-tab" style="min-width: 0">
+              <caption class="sr">{{ b.label }} strongest lead and lag correlation by series</caption>
+              <thead><tr><th scope="col">Series</th><th scope="col" title="Price moves first">Price leads (k &lt; 0)</th><th scope="col" title="Same hourly bar">Same bar (k = 0)</th><th scope="col" title="Sentiment moves first">Sentiment leads (k &gt; 0)</th></tr></thead>
+              <tbody>
+                {% for r in b.ll.rows %}
+                <tr>
+                  <td><span class="swatch" style="--c: {{ r.color }}"></span>{{ r.label }}</td>
+                  {% for cell in [r.behind, r.same, r.ahead] %}
+                  <td>{% if cell %}<span class="{{ 'cl-sig' if cell.sig else '' }}"{% if cell.sig %} title="Above the noise band"{% endif %}>{{ cell.txt }}</span>{% else %}&mdash;{% endif %}</td>
+                  {% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="sm" style="margin-top: 6px">Strongest correlation in each direction. Highlighted cells are above the noise level of that series.</p>
+          {% endif %}
+          {% else %}
+          <p class="notice">{{ b.ll_note or 'The lead/lag result was not written for this exchange.' }}</p>
+          {% endif %}
+        </figure>
+
+        <figure class="surface fig-card cl-card" style="margin: 0">
+          <h4>What happens after a buzz spike?</h4>
+          {% if b.ev %}
+          <p class="cl-verdict">{{ b.ev.verdict }}</p>
+          <p class="cap">Average cumulative return from the close of the spike bar, split by whether the posts in that bar were bullish or bearish. Ribbons are 95% bootstrap intervals over events. A spike only matters if its line leaves the dashed line, the average over every bar.</p>
+          {% if b.ev.fig %}{{ b.ev.fig }}{% else %}<p class="notice">No buzz spike met the rule, so there is nothing to plot.</p>{% endif %}
+          <p class="sm" style="margin-top: 6px">{{ b.ev.n_bull }} bullish and {{ b.ev.n_bear }} bearish spikes. A spike is a bar with at least 3 posts and a post-count z-score of 2 or more; spikes within 6 bars of an earlier one are merged into it. A line stops where fewer than two spikes have that many bars of price history after them.</p>
+          {% if b.ev.examples %}
+          <div class="tablewrap" style="margin-top: 10px; border: 0">
+            <table class="mt cl-tab" style="min-width: 0">
+              <caption class="sr">{{ b.label }} largest buzz spikes</caption>
+              <thead><tr><th scope="col">Ticker</th><th scope="col">Bar close, local</th><th scope="col">Posts</th><th scope="col">Sentiment</th><th scope="col" title="Cumulative return from the spike bar's close to 6 bars later">Return, 6 bars on</th></tr></thead>
+              <tbody>
+                {% for e in b.ev.examples %}
+                <tr>
+                  <td><span class="code">{{ e.symbol }}</span></td><td>{{ e.time }}</td><td>{{ e.mentions }}</td>
+                  <td><span class="chip {{ e.sent_cls }}" style="--t: 14">{{ e.sent }}</span></td>
+                  <td><span class="chg {{ e.ret_cls }}">{{ e.ret_glyph }} {{ e.ret }}</span></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="sm" style="margin-top: 6px">The five largest spikes by post-count z-score.</p>
+          {% endif %}
+          {% else %}
+          <p class="notice">{{ b.ev_note or 'The event study was not written for this exchange.' }}</p>
+          {% endif %}
+        </figure>
+      </div>
+    </div>
+    {% endfor %}
+
+    <div class="sec">
+      <h3>How this is measured</h3>
+      <div class="body prose">
+        <ul>
+          <li>The sentiment change is the decayed social sentiment of a bar minus that of the bar before. The return is the log change of the close. Each is standardised per stock, then pooled over the five stocks of the exchange.</li>
+          <li>At lag k the chart correlates the sentiment change at bar n with the return at bar n + k. Positive k asks whether sentiment came first, negative k whether price did. Lags count trading bars, so the bar after a session's last bar is the next morning's first.</li>
+          <li>The same-bar correlation (k = 0) cannot show an order: within one hourly bar posts react to the price and the price reacts to posts. A large value there means the two move together, nothing more.</li>
+          <li>Five stocks that move together are not five independent tests, so the noise band uses the number of bar times, not rows. The dotted limit comes from shifting each stock's sentiment by a random number of bars, which keeps its own rhythm and breaks only its timing against price. A verdict calls a correlation real only when it clears the larger of the two.</li>
+          <li>Buzz spikes are rare in ten days, and many land on the first bar of a session, where posts made overnight pile up. Read the interval widths and the event counts before reading the averages.</li>
+        </ul>
       </div>
     </div>
   </div>

@@ -42,7 +42,7 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
 def normalize_telegram(items: list[dict]) -> pd.DataFrame:
     rows = [
         {
-            "post_id": it["post_id"], "source": "telegram", "exchange": "HK", "ticker": None,
+            "post_id": it["post_id"], "source": "telegram", "exchange": it.get("exchange") or "HK", "ticker": None,
             "text": it.get("text") or "", "ts_utc": to_utc(it["ts"], "UTC"),
             "likes": _num(it.get("reactions")), "dislikes": float("nan"), "replies": float("nan"),
             "reposts": float("nan"), "views": _num(it.get("views")), "author_id": it.get("channel"),
@@ -105,11 +105,32 @@ def normalize_daum(items: list[dict]) -> pd.DataFrame:
     return _frame(rows)
 
 
+def normalize_blind(items: list[dict], company_aliases: dict[str, list[str]] | None = None) -> pd.DataFrame:
+    """Blind posts; ``context`` = "insider" when the author's employer is the company itself."""
+    rows = []
+    for it in items:
+        if not it.get("post_id") or not it.get("ts"):
+            continue
+        aff = (it.get("affiliation") or "").strip()
+        names = [it.get("company") or ""] + (company_aliases or {}).get(it.get("symbol"), [])
+        insider = bool(aff) and any(n and (n in aff or aff in n) for n in names)
+        rows.append({
+            "post_id": it["post_id"], "source": "blind", "exchange": "KR", "ticker": it["symbol"],
+            "text": f"{(it.get('title') or '').strip()} {(it.get('text') or '').strip()}".strip(),
+            "ts_utc": to_utc(it["ts"], "UTC"), "likes": _num(it.get("likes")), "dislikes": float("nan"),
+            "replies": _num(it.get("comments")), "reposts": float("nan"), "views": float("nan"),
+            "author_id": aff or None, "author_followers": float("nan"), "url": it.get("url"),
+            "context": "insider" if insider else "", "holder_verified": None,
+        })
+    return _frame(rows)
+
+
 NORMALIZERS = {
     "telegram": normalize_telegram,
     "lihkg": normalize_lihkg,
     "naver": normalize_naver,
     "daum": normalize_daum,
+    "blind": normalize_blind,
 }
 
 

@@ -42,3 +42,25 @@ def test_current_price_uses_latest_close():
     assert price == 12.0 and ts == pd.Timestamp("2026-12-02T03:30Z") and prev == 11.0
     price, ts, prev = pipeline._current_price(d1, h1.iloc[:0])
     assert price == 11.0 and prev == 10.0 and not np.isnan(prev)
+
+
+def test_blind_normalizer_flags_insiders():
+    from senti.ingest.normalize import normalize_blind
+    items = [
+        {"post_id": "a", "symbol": "005930", "company": "삼성전자", "title": "성과급", "text": "올해 분위기 좋다",
+         "ts": "2026-11-30T03:00:00.000Z", "likes": 5, "comments": 2, "affiliation": "삼성전자", "url": "u"},
+        {"post_id": "b", "symbol": "005930", "company": "삼성전자", "title": "삼전", "text": "주식 물렸다",
+         "ts": "2026-11-30T04:00:00.000Z", "likes": 1, "comments": 0, "affiliation": "NC", "url": "u"},
+    ]
+    df = normalize_blind(items)
+    assert df["context"].tolist() == ["insider", ""]
+    assert str(df["ts_utc"].dt.tz) == "UTC" and df["ticker"].tolist() == ["005930", "005930"]
+
+
+def test_telegram_exchange_from_item():
+    from senti.ingest.normalize import normalize_telegram
+    items = [{"post_id": "c/1", "ts": "2026-11-30T03:00:00+00:00", "text": "삼성전자 상승", "views": 10, "reactions": 0,
+              "channel": "c", "exchange": "KR", "subscribers": 1000, "url": "u"},
+             {"post_id": "d/1", "ts": "2026-11-30T03:00:00+00:00", "text": "腾讯", "views": 10, "reactions": 0,
+              "channel": "d", "subscribers": 1000, "url": "u"}]
+    assert normalize_telegram(items)["exchange"].tolist() == ["KR", "HK"]

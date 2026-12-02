@@ -29,8 +29,8 @@ EXCHANGES = {
         currency="KRW",
         offset=9,
         closes=["10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "15:30"],
-        sources=["naver", "daum"],
-        split={"naver": 0.66, "daum": 0.34},
+        sources=["naver", "telegram", "daum", "blind"],
+        split={"naver": 0.62, "telegram": 0.2, "daum": 0.1, "blind": 0.08},
     ),
 }
 
@@ -70,6 +70,10 @@ POSTS = {
         "실적 발표 앞인데 기대가 너무 높아서 부담스럽다.",
         "거래량 실리며 저항선 돌파할 가능성 높음.",
         "기관 매도 계속된다. 단기 조정 예상.",
+    ],
+    "blind": [
+        "회사 분위기 요즘 괜찮다. 내년 물량 많다고 함.",
+        "성과급 줄어든다는 얘기 돌던데 주가 걱정된다.",
     ],
     "daum": [
         "반도체 업황 개선 기대감에 매수세 확대.",
@@ -125,11 +129,14 @@ def make_processed(
     seed: int = 0,
     drop_source: str | None = None,
     with_live: bool = True,
+    with_analysis: bool = True,
 ) -> Path:
     """Write a complete synthetic ``processed_dir`` and return it.
 
     ``drop_source`` names one social source (lihkg, telegram, naver, daum) whose
     posts are removed everywhere, as if its scraper had returned nothing.
+    ``with_analysis`` also writes synthetic ``leadlag.json`` and ``events.json`` (the "Does chatter
+    lead price?" tab); without them the report shows a notice instead.
     """
     dir = Path(dir)
     dir.mkdir(parents=True, exist_ok=True)
@@ -202,9 +209,10 @@ def make_processed(
         if drop_source in srcs:
             counts = {s: (0 if s == drop_source else total) for s in srcs}
         else:
-            share = float(np.clip(cfg["split"][srcs[0]] + rng.normal(0, 0.09), 0.2, 0.85))
-            first = int(round(total * share))
-            counts = {srcs[0]: first, srcs[1]: total - first}
+            w = np.array([cfg["split"][x] for x in srcs]) * np.exp(rng.normal(0, 0.15, len(srcs)))
+            parts = np.floor(total * w / w.sum()).astype(int)
+            parts[0] += total - parts.sum()
+            counts = dict(zip(srcs, (int(x) for x in parts)))
         social_mean = float(np.nanmean(sent_ew)) if total else float("nan")
         sent_social = round(float(np.clip(social_mean if total else 0.0, -0.95, 0.95)), 3)
         sent_news = round(float(news[-1]), 3)
@@ -266,6 +274,7 @@ def make_processed(
             mentions_telegram=np.nan,
             mentions_naver=np.nan,
             mentions_daum=np.nan,
+            mentions_blind=np.nan,
             sent_social=sent_social,
             sent_news=sent_news,
             sent_score=sent_score,
@@ -464,7 +473,57 @@ def make_processed(
                     )
                 )
         pd.DataFrame(rows).to_csv(live_path, index=False)
+    for name in ("leadlag.json", "events.json"):
+        if (dir / name).exists():
+            (dir / name).unlink()
+    if with_analysis:
+        write_analysis(dir, seed)
     return dir
+
+
+def write_analysis(dir: Path, seed: int = 0) -> None:
+    """Synthetic ``leadlag.json`` and ``events.json`` shaped like the output of ``senti analysis``.
+
+    Uses its own random stream, so adding it does not change any other synthetic number."""
+    from senti.features import leadlag as ll
+
+    rng = np.random.default_rng(seed + 2)
+    lags = list(ll.LAGS)
+
+    def curve(peak_lag: int, height: float) -> list[float]:
+        return [float(height * math.exp(-0.8 * abs(k - peak_lag)) + rng.normal(0, 0.03)) for k in lags]
+
+    leadlag, events = {}, {}
+    for ex, cfg in EXCHANGES.items():
+        s1, s2 = cfg["sources"][:2]
+        series = {"social": curve(-1, 0.42), s1: curve(-1, 0.46), s2: curve(0, 0.14), "news": curve(2, 0.07)}
+        n_times = 47
+        band = 1.96 / math.sqrt(n_times)
+        boot = 0.14
+        leadlag[ex] = {
+            "lags": lags, "series": series, "band": band, "bootstrap95": boot, "n_times": n_times,
+            "bootstrap95_by_series": {"social": boot, s1: 0.15, s2: 0.17, "news": 0.13},
+            "verdict": ll.lead_lag_verdict(lags, series["social"], max(band, boot)),
+        }
+        h = list(ll.HORIZONS)
+        base = [0.0002 * k for k in h]
+        bull = [0.0006 * k + float(rng.normal(0, 0.0004)) for k in h]
+        bear = [-0.0005 * k + float(rng.normal(0, 0.0004)) for k in h]
+        spread = [0.0025 * math.sqrt(k) for k in h]
+        side_bull = {"mean": bull, "lo": [m - w for m, w in zip(bull, spread)], "hi": [m + w for m, w in zip(bull, spread)], "n": 9}
+        side_bear = {"mean": bear, "lo": [m - w for m, w in zip(bear, spread)], "hi": [m + w for m, w in zip(bear, spread)], "n": 6}
+        tickers = [t for t in TICKERS if t[2] == ex]
+        examples = [
+            {"symbol": t[0], "time_local": f"Mon 30 Nov {10 + i}:30", "mentions": 14 - 2 * i, "sent": 0.45 - 0.2 * i,
+             "ret_6h_pct": float(rng.normal(0, 0.6)), "mention_z": 3.4 - 0.3 * i}
+            for i, t in enumerate(tickers)
+        ]
+        events[ex] = {
+            "h": h, "bull": side_bull, "bear": side_bear, "baseline": base, "n_events": 15, "n_open_bar": 8,
+            "verdict": ll.event_verdict(side_bull, side_bear, base, n_open=8), "examples": examples,
+        }
+    for name, payload in (("leadlag.json", leadlag), ("events.json", events)):
+        (Path(dir) / name).write_text(json.dumps(ll.jsonable(payload), indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":  # pragma: no cover

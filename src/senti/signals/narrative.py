@@ -60,6 +60,9 @@ def narrative_items(r: dict, supports: list[dict], resistances: list[dict], wind
     if _ok(r.get("sent_holders")) and _ok(s):
         crowd.append(f"verified shareholders read {r['sent_holders']:+.2f} against {s:+.2f} for all posters "
                      f"({r['holder_posts']:,} holder posts)")
+    if _ok(r.get("sent_insiders")):
+        crowd.append(f"employees posting on Blind about their own company read {r['sent_insiders']:+.2f} "
+                     f"({r['insider_posts']} insider posts)")
     if _ok(r.get("crowd_net_intent")) and r.get("crowd_intent_posts", 0) >= 5:
         ni = r["crowd_net_intent"]
         crowd.append(f"posts that state a trade lean {'to buying' if ni > 0.1 else 'to selling' if ni < -0.1 else 'neither way'} "

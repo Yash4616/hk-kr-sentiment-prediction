@@ -52,14 +52,15 @@ LEARNED = {
 }
 
 
-def walk_forward_splits(close_utc: pd.Series, target_close_utc: pd.Series, min_train_times: int = 12, embargo: int = 1):
+def walk_forward_splits(close_utc: pd.Series, target_close_utc: pd.Series, min_train_times: int = 12, embargo: int = 1,
+                        min_rows: int = 20):
     """Yield (train_mask, test_mask) per unique bar time, with an embargo on realised targets."""
     times = np.sort(close_utc.unique())
     for k in range(min_train_times, len(times)):
         cutoff = times[k - embargo] if embargo > 0 else times[k]
         train = (target_close_utc <= cutoff).to_numpy()
         test = (close_utc == times[k]).to_numpy()
-        if train.sum() >= 20 and test.any():
+        if train.sum() >= min_rows and test.any():
             yield train, test
 
 

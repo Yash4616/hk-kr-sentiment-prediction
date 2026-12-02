@@ -15,7 +15,7 @@ from senti.timeutils import to_utc
 
 POST_COLS = [
     "post_id", "source", "exchange", "ticker", "text", "ts_utc", "likes", "dislikes", "replies",
-    "reposts", "views", "author_id", "author_followers", "url", "context",
+    "reposts", "views", "author_id", "author_followers", "url", "context", "holder_verified",
 ]
 
 
@@ -35,6 +35,7 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
     for c in ("likes", "dislikes", "replies", "reposts", "views", "author_followers"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     df["text"] = df["text"].fillna("").astype(str)
+    df["holder_verified"] = df["holder_verified"].astype("boolean")
     return df.dropna(subset=["ts_utc"]).drop_duplicates(["source", "post_id"]).reset_index(drop=True)
 
 
@@ -81,6 +82,8 @@ def normalize_naver(items: list[dict]) -> pd.DataFrame:
             "reposts": float("nan"), "views": _num(it.get("views")), "author_id": it.get("author_id"),
             "author_followers": float("nan"), "url": it.get("url"),
             "context": "reply" if (it.get("reply_depth") or 0) else "",
+            # Naver marks authors whose shareholding in this stock is verified
+            "holder_verified": bool(it.get("holder_verified")),
         })
     return _frame(rows)
 

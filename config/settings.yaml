@@ -103,7 +103,11 @@ news:
 sentiment:
   social_model: cardiffnlp/twitter-xlm-roberta-base-sentiment
   news_model: ProsusAI/finbert
-  model_weight: 0.6        # final = w*model + (1-w)*lexicon
+  news_models:                       # finance-news models per article language
+    en: ProsusAI/finbert
+    zh: yiyanghkust/finbert-tone-chinese
+    ko: snunlp/KR-FinBert-SC
+  model_weight: 0.6        # fallback blend only; normally the learned combiner (nlp/calibrate.py) is used
   max_chars: 240
   batch_size: 64
 

@@ -15,10 +15,16 @@ from senti.ingest import apify_runner, normalize
 from senti.ingest.news_exa import fetch_all_news
 from senti.ingest.prices import fetch_bars
 from senti.model import train as tr
+from senti.model.daily import build_daily_frame, evaluate_daily, predict_next_day
 from senti.nlp.lang import detect_lang
 from senti.nlp.prepare import prepare_posts
-from senti.nlp.sentiment import cache_from, score_news, score_posts
+from senti.nlp.calibrate import GOLD
+from senti.nlp.ensemble import score_social
+from senti.nlp.sentiment import cache_from, score_news
 from senti.nlp.textprices import extract_price_mentions
+from senti.nlp.positioning import crowd_positioning
+from senti.signals.dossier import add_touch_probabilities, daily_sigma, direction_vote
+from senti.signals.narrative import narrative_items
 from senti.signals.position import Position, suggest_position
 
 log = logging.getLogger(__name__)
@@ -78,8 +84,16 @@ def score(settings: Settings, use_model: bool = True) -> None:
     posts = pd.read_parquet(INTERIM / "posts.parquet")
     prepared = prepare_posts(posts, settings)
     old = INTERIM / "scored_posts.parquet"
-    cache = cache_from(pd.read_parquet(old), int(settings.raw["sentiment"].get("max_chars", 400))) if use_model and old.exists() else None
-    scored = score_posts(prepared, settings.raw["sentiment"], use_model, cache)
+    cfg = settings.raw["sentiment"]
+    cache = None
+    if use_model and old.exists():
+        prev = pd.read_parquet(old)
+        if "m_social" in prev:
+            prev = prev.assign(sent_model=prev["m_social"])
+        cache = cache_from(prev, int(cfg.get("max_chars", 240)))
+    gold = pd.read_csv(GOLD, dtype={"ticker": str, "post_id": str}) if GOLD.exists() else None
+    scored, check_ = score_social(prepared, posts, gold, cfg, use_model, cache)
+    log.info("sentiment check (cross-validated): %s", {k: round(v.get("acc_combiner_cv", float("nan")), 3) for k, v in check_.items()})
     scored.to_parquet(INTERIM / "scored_posts.parquet")
     news_p = INTERIM / "news.parquet"
     news = pd.read_parquet(news_p) if news_p.exists() else pd.DataFrame()
@@ -146,6 +160,20 @@ def model(settings: Settings, n_perm: int = 100) -> dict:
         latest.append(last[["exchange", "symbol", "close_utc", "c"]].assign(
             pred_ret=reg.predict(X), p_up=clf.predict_proba(Xa)[:, 1], model=best, validated_edge=res["validated_edge"]))
         log.info("%s: best=%s rmse=%.1f rw=%.1f", ex_code, best, res["models"][best]["rmse"], res["models"]["random_walk"]["rmse"])
+    # secondary horizon: next trading-day close, same walk-forward rules
+    start, _ = apify_runner.window(settings, as_of)
+    daily_frame = build_daily_frame(pd.read_parquet(INTERIM / "bars_1d.parquet"), pd.read_parquet(INTERIM / "scored_posts.parquet"),
+                                    pd.read_parquet(INTERIM / "news_scored.parquet"), settings.exchanges, start)
+    day_preds = []
+    for ex_code, ex in settings.exchanges.items():
+        f = daily_frame[daily_frame["exchange"] == ex_code]
+        if ex_code in results and len(f):
+            dres, _ = evaluate_daily(f, ex.tz, n_perm=n_perm)
+            results[ex_code]["daily"] = dres
+            pick = dres.get("model") if dres.get("model") in ("ridge_price", "ridge_all") else "ridge_all"
+            day_preds.append(predict_next_day(f, pick).assign(model=pick))
+    if day_preds:
+        pd.concat(day_preds, ignore_index=True).to_parquet(INTERIM / "latest_day_predictions.parquet")
     oos_df = pd.concat(oos_all, ignore_index=True)
     oos_df[["exchange", "symbol", "close_utc", "target_close_utc", "actual_price", "pred_price", "model", "is_holdout",
             "y", "random_walk", "momentum", "ridge_price", "ridge_social", "ridge_news", "ridge_all", "lgbm_all", "p_up"]
@@ -177,6 +205,8 @@ def snapshot(settings: Settings) -> pd.DataFrame:
     b60 = pd.read_parquet(INTERIM / "bars_60m.parquet")
     b1d = pd.read_parquet(INTERIM / "bars_1d.parquet")
     latest = pd.read_parquet(INTERIM / "latest_predictions.parquet").set_index("symbol")
+    day_p = INTERIM / "latest_day_predictions.parquet"
+    latest_day = pd.read_parquet(day_p).set_index("symbol") if day_p.exists() else pd.DataFrame()
     cost = float(settings.raw["model"]["cost_bps"])
     rows, top = [], {}
     for ex_code, ex in settings.exchanges.items():
@@ -201,6 +231,11 @@ def snapshot(settings: Settings) -> pd.DataFrame:
                 crowd += [(v, float(w)) for v in extract_price_mentions(txt, lang)]
             atr = daily_atr(d1) if len(d1) else np.nan
             lv = compute_levels(d1, h1, price, crowd, n_each=2).to_dict()
+            sigma = daily_sigma(d1) if len(d1) else np.nan
+            lv = {k: add_touch_probabilities(v, price, sigma) for k, v in lv.items()}
+            crowd_pos = crowd_positioning(p[["text_clean", "lang", "w"]], price)
+            hold = p[p["holder_verified"].fillna(False).astype(bool)] if "holder_verified" in p else p.iloc[:0]
+            s_hold = _decayed_mean(hold["ts_utc"], hold["sent"], hold["w"], as_of) if len(hold) >= 10 else np.nan
             pr = latest.loc[t.symbol] if t.symbol in latest.index else None
             pred_ret = float(pr["pred_ret"]) if pr is not None else 0.0
             p_up = float(pr["p_up"]) if pr is not None else 0.5
@@ -232,6 +267,25 @@ def snapshot(settings: Settings) -> pd.DataFrame:
             }
             for src in ("lihkg", "telegram", "naver", "daum"):
                 row[f"mentions_{src}"] = int((p["source"] == src).sum()) if src in ex.sources else np.nan
+            nd = latest_day.loc[t.symbol] if t.symbol in latest_day.index else None
+            row["pred_day_price"] = price * np.exp(float(nd["pred_ret"])) if nd is not None else np.nan
+            row["pred_day_ret_pct"] = float(nd["pred_ret"]) * 100 if nd is not None else np.nan
+            c5 = d1["c"].to_numpy(dtype=float)
+            ret5 = float(np.log(price / c5[-6])) if len(c5) >= 6 else np.nan
+            label, votes, detail = direction_vote({
+                "Social mood": s_soc, "Mood trend, 24h": row["sent_delta_24h"], "News tone": s_news,
+                "Crowd buy/sell intent": crowd_pos["net_intent"], "Next-hour model": pred_ret,
+                "Next-session model": float(nd["pred_ret"]) if nd is not None else np.nan, "Price trend, 5 sessions": ret5,
+            })
+            row.update({
+                "sentiment_label": row["direction"], "direction": label, "direction_detail": detail,
+                "direction_votes": json.dumps(votes), "daily_sigma_pct": sigma * 100,
+                **{f"crowd_{k}": v for k, v in crowd_pos.items()},
+                "holder_posts": int(len(hold)), "sent_holders": s_hold,
+            })
+            items = narrative_items(row, lv["supports"], lv["resistances"], settings.window_days)
+            row["narrative"] = " ".join(t for _, t in items)
+            row["narrative_items"] = json.dumps(items, ensure_ascii=False)
             rows.append(row)
             tp = p.assign(score_=p["w"] * (0.5 + p["sent"].abs())).nlargest(3, "score_")
             top[t.symbol] = {

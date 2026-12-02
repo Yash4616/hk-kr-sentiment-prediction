@@ -226,6 +226,7 @@ def _levels(raw: Any, price: float) -> list[dict[str, Any]]:
                 price=_f(item["price"]),
                 strength=min(1.0, max(0.0, _f(item.get("strength"), 0.5))),
                 sources=[str(s) for s in srcs] if isinstance(srcs, list) else [],
+                p1=_f(item.get("p_touch_1d")), p5=_f(item.get("p_touch_5d")),
             )
         )
     if math.isfinite(price):
@@ -242,7 +243,7 @@ SNAP_DEFAULTS: dict[str, Any] = dict(
     sent_social=np.nan, sent_news=np.nan, sent_score=np.nan, sent_delta_24h=np.nan, bull_ratio=np.nan,
     direction="Neutral", news_count=0, pred_price=np.nan, pred_ret_pct=np.nan, p_up=np.nan,
     position_side="Flat", position_size_pct=np.nan, entry=np.nan, stop=np.nan, target=np.nan, rr=np.nan,
-    rationale="", supports="[]", resistances="[]", coverage="ok",
+    rationale="", supports="[]", resistances="[]", coverage="ok", narrative="", pred_day_price=np.nan, pred_day_ret_pct=np.nan,
 )
 
 
@@ -887,8 +888,14 @@ def _board_rows(d: Data, ex: str) -> list[dict]:
                 size_txt=fmt_pct(r["position_size_pct"], 1) if side != "Flat" else "",
                 entry=fmt_price(r["entry"], currency), stop=fmt_price(r["stop"], currency), target=fmt_price(r["target"], currency),
                 rr=fmt_num(r["rr"], 1), rationale=str(r["rationale"] or ""),
+                narrative=str(r.get("narrative") or ""), readout=_readout(r.get("narrative_items")),
+                pred_day_txt=fmt_pct(_f(r.get("pred_day_ret_pct")), 2, sign=True) if math.isfinite(_f(r.get("pred_day_ret_pct"))) else "",
+                pred_day_price_txt=fmt_price(r.get("pred_day_price"), currency) if math.isfinite(_f(r.get("pred_day_price"))) else "",
                 supports=supports, resistances=resist, s1=lvl_txt(supports), r1=lvl_txt(resist),
                 low=low, news_count=int(_f(r["news_count"], 0)),
+                dir_detail=str(r.get("direction_detail") or ""), votes=_votes(r.get("direction_votes")),
+                sent_label=str(r.get("sentiment_label") or ""),
+                crowd=_crowd_ctx(r, currency),
             )
         )
     return rows
@@ -1052,13 +1059,18 @@ def _sentiment_check(d: Data) -> list[dict]:
         if not s:
             out.append(dict(ex=ex, label=EXCHANGES[ex]["label"], has=False))
             continue
-        vals = {k: _f(s.get(k)) for k in ("acc_model", "acc_lexicon", "acc_ensemble")}
+        keys = (("acc_majority", "Majority class (baseline)"), ("acc_lexicon", "Slang lexicon"),
+                ("acc_model_multilingual", "Multilingual model"), ("acc_weak_supervision", "Weak-supervision classifier"),
+                ("acc_combiner_cv", "Combiner (cross-validated)"))
+        if not any(k in s for k, _ in keys):     # older report format
+            keys = (("acc_lexicon", "Lexicon"), ("acc_model", "Transformer model"), ("acc_ensemble", "Ensemble"))
+        vals = {k: _f(s.get(k)) for k, _ in keys}
         out.append(
             dict(
                 ex=ex, label=EXCHANGES[ex]["label"], has=True, n=fmt_int(s.get("n")),
                 bars=[
                     dict(label=lab, txt=fmt_pct(vals[k], 1, scale=100.0), pct=(vals[k] * 100 if math.isfinite(vals[k]) else 0.0), best=(math.isfinite(vals[k]) and vals[k] == max(v for v in vals.values() if math.isfinite(v))))
-                    for k, lab in (("acc_lexicon", "Lexicon"), ("acc_model", "Transformer model"), ("acc_ensemble", "Ensemble"))
+                    for k, lab in keys
                 ],
             )
         )
@@ -1082,10 +1094,55 @@ def _news_ctx(n: dict, ref: pd.Timestamp | None) -> dict:
     )
 
 
+def _readout(raw) -> list[dict]:
+    try:
+        items = json.loads(raw) if isinstance(raw, str) else []
+    except ValueError:
+        return []
+    return [dict(k=str(k), v=str(v)) for k, v in items] if isinstance(items, list) else []
+
+
+def _votes(raw) -> list[dict]:
+    try:
+        vs = json.loads(raw) if isinstance(raw, str) else []
+    except ValueError:
+        return []
+    out = []
+    for v in vs if isinstance(vs, list) else []:
+        vote = int(v.get("vote", 0))
+        out.append(dict(signal=str(v.get("signal", "")), cls={1: "bull", -1: "bear"}.get(vote, "neu"),
+                        glyph={1: "▲", -1: "▼"}.get(vote, "●")))
+    return out
+
+
+def _crowd_ctx(r, currency: str) -> list[dict]:
+    """Rows for the crowd positioning panel; only the ones with data."""
+    rows = []
+    ni, n_int = _f(r.get("crowd_net_intent")), int(_f(r.get("crowd_intent_posts"), 0))
+    if math.isfinite(ni) and n_int >= 5:
+        rows.append(dict(k="Net buy/sell intent", v=fmt_num(ni, 2, sign=True), cls=_sign_cls(ni if abs(ni) >= 0.1 else 0.0),
+                         note=f"{n_int:,} posts state a trade"))
+    tr = _f(r.get("crowd_trapped_share"))
+    if math.isfinite(tr) and tr > 0:
+        rows.append(dict(k="Trapped holders", v=fmt_pct(tr * 100, 1), cls="bear" if tr >= 0.03 else "neu", note="posts from holders stuck in a loss"))
+    cb, ncb = _f(r.get("crowd_cost_basis")), int(_f(r.get("crowd_cost_basis_n"), 0))
+    if math.isfinite(cb) and ncb >= 3:
+        pnl = _f(r.get("crowd_pnl_pct"))
+        rows.append(dict(k="Crowd cost basis", v=fmt_price(cb, currency), cls="neu", note=f"{ncb} quoted entry prices"))
+        if math.isfinite(pnl):
+            rows.append(dict(k="Crowd P&L at last price", v=fmt_pct(pnl, 1, sign=True), cls=_sign_cls(pnl), note="pain line distance"))
+    sh, nh = _f(r.get("sent_holders")), int(_f(r.get("holder_posts"), 0))
+    if math.isfinite(sh):
+        rows.append(dict(k="Verified holders' mood", v=fmt_num(sh, 2, sign=True), cls=_sign_cls(sh if abs(sh) >= 0.05 else 0.0),
+                         note=f"{nh:,} posts by verified shareholders"))
+    return rows
+
+
 def _level_ctx(lv: list[dict], tag: str, price: float, currency: str) -> list[dict]:
     return [
         dict(tag=f"{tag}{i}", price=fmt_price(x["price"], currency), dist=fmt_pct((x["price"] / price - 1) * 100 if price else float("nan"), 1, sign=True),
-             strength=int(round(x["strength"] * 100)), sources=", ".join(x["sources"]))
+             strength=int(round(x["strength"] * 100)), sources=", ".join(x["sources"]),
+             odds=(f"{x['p1'] * 100:.0f}% / {x['p5'] * 100:.0f}%" if math.isfinite(x.get("p1", float("nan"))) else ""))
         for i, x in enumerate(lv[:3], start=1)
     ]
 

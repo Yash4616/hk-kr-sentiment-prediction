@@ -106,9 +106,10 @@ def score_news(news: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.Data
     news = news.copy()
     news["text_for_sent"] = (news["title"].fillna("") + ". " + news["text"].fillna("").str[:300]).str.strip()
     parts = []
+    news_models = cfg.get("news_models", {"en": cfg.get("news_model")})
     for lang, grp in news.groupby("lang"):
         model = None
         if use_model:
-            model = cfg["news_model"] if lang == "en" else cfg["social_model"]
+            model = news_models.get(lang) or cfg["social_model"]
         parts.append(score_frame(grp, "text_for_sent", "lang", model, float(cfg["model_weight"])))
     return pd.concat(parts).sort_index()

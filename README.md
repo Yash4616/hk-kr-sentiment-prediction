@@ -54,11 +54,11 @@ copy .env.example .env            # then fill in APIFY_TOKEN and EXA_API_KEY
 
 ```bash
 python -m senti run-all                      # scrape → ingest → score → features → train → snapshot → report
-python -m senti run-all --skip-scrape        # rebuild everything from the archived raw data
+python -m senti run-all --skip-scrape        # rebuild from the archived posts + cached news (no Apify/Exa calls; prices re-read from Yahoo)
 python -m senti check                        # later: score the live n+1 forecasts against actual prices
 ```
 
-Each stage can also run alone: `scrape`, `ingest`, `score [--no-model]`, `features`, `train [--n-perm 100]`, `snapshot`, `report`, `check`. Tests: `pytest -q`. Tests that call the internet are marked `live` and skipped by default.
+Each stage can also run alone: `scrape`, `backfill` (re-scrapes any series that hit its page cap, with parallel id-range chains), `ingest`, `score [--no-model]`, `features`, `train [--n-perm 100]`, `snapshot`, `report`, `check`. Tests: `pytest -q`. Tests that call the internet are marked `live` and skipped by default.
 
 ---
 
@@ -69,7 +69,7 @@ Apify (cheerio / playwright) ─┐
 Exa news ─────────────────────┼─► normalise (UTC) ─► clean · language · ticker match · spam/dup filter
 Yahoo 60m + 1d bars ──────────┘            │
                                            ▼
-                     sentiment = 0.6·model + 0.4·slang lexicon  (lexicon-only where it finds nothing)
+                     sentiment = 0.6·model + 0.4·slang lexicon  (model alone where the lexicon finds nothing)
                                            ▼
         per-bar features: mentions, engagement-weighted & decayed sentiment, per-source sentiment,
         abnormal buzz (mention z-score), bull ratio, disagreement, news sentiment, social−news gap
@@ -77,7 +77,7 @@ Yahoo 60m + 1d bars ──────────┘            │
             walk-forward models + baselines ─► n+1 forecast, P(up) ─► position engine ─► report
 ```
 
-**UTC alignment.** Every timestamp is converted to UTC. HK posts are HKT (UTC+8) and KR posts KST (UTC+9), parsed from each site's own format. A post belongs to the **first bar that closes strictly after it**. Posts made at lunch, after the close or on weekends therefore roll into the next session's first bar, and no feature can see information published after the price it is paired with. Tests cover the lunch break, the weekend, the exact-close boundary and look-ahead.
+**UTC alignment.** Every timestamp is converted to UTC. Exa items that carry a date but no time are placed at 23:59:59 UTC of that day, so they never reach bars of the same day. HK posts are HKT (UTC+8) and KR posts KST (UTC+9), parsed from each site's own format. A post belongs to the **first bar that closes strictly after it**. Posts made at lunch, after the close or on weekends therefore roll into the next session's first bar, and no feature can see information published after the price it is paired with. Tests cover the lunch break, the weekend, the exact-close boundary and look-ahead.
 
 **Ticker matching.** Naver and Daum boards are per stock. Telegram and LIHKG text is matched against aliases, including slang such as 鵝廠 for Tencent and 삼전 for Samsung. Bare numeric codes ("700") only count with context (#700, 700.HK). Ambiguous names (小米) need a finance word nearby. LIHKG replies inherit their thread's ticker when the title names exactly one stock.
 
@@ -104,17 +104,21 @@ Candidates within 0.5 × ATR are merged, and a level's strength grows with the n
 - *Significance:* the Diebold-Mariano test is against the random walk. The permutation test shuffles all sentiment features 100× and re-runs the whole walk-forward, which answers whether sentiment carries real information.
 
 **Position engine.**
-- *Long* when the forecast clears a 20 bp cost, P(up) ≥ 55% and social sentiment does not disagree. *Short* is the mirror. Otherwise *Flat*.
+- *Gate:* positions are only taken on an exchange where some learned model beat the random walk out of sample. Otherwise every ticker is *Flat*, and the forecast is logged only for the live check.
+- *Long* when the forecast clears a 20 bp cost, P(up) ≥ 55% and the combined sentiment score does not disagree. *Short* is the mirror. Otherwise *Flat*.
 - The stop sits beyond the nearest opposite level (−0.25 ATR) and the target is the next level in the trade's direction. A trade is skipped if reward/risk < 1.5.
 - Size scales with confidence, capped at 10%.
 
 ## Limitations
 
+- **Hong Kong coverage is thin.** LIHKG's finance board is dominated by US-stock talk and LIHKG search needs a login, so only a few dozen LIHKG posts name these five stocks; the Telegram channels supply most HK mentions. Each ticker's snapshot carries a `coverage_note` when a source has fewer than 5 posts.
+- Engagement counts (views, likes) are as of scrape time, not as of each bar. They only enter through a log-scaled weight, but older posts have had longer to collect views.
 - Ten days of social data gives about 50 hourly bars per stock. Every reported statistic should be read with that sample size in mind, which is why baselines and significance tests are shown next to every model.
 - Yahoo's Korean hourly bars stop at 15:00 KST. The model therefore uses the 15:00 bar as `C[n]`, while the "current price" shown is the official 15:30 daily close.
 - Daum's board is very quiet for some names: LG Energy Solution and NAVER had no posts in the window, so Naver carries most of the Korean signal.
 - The Telegram channels are finance news-flash channels (high reach, exact subscriber counts) rather than chat groups. LIHKG supplies the raw retail voice for Hong Kong.
-- Sentiment accuracy was spot-checked on a small hand-labelled sample (`data/labels/gold_sample.csv`). Results are in the report.
+- Sentiment accuracy was spot-checked on a small hand-labelled sample (`data/labels/gold_sample.csv`, 42 posts). Accuracy is modest: about 50% on 3 classes, and only Korean beats the majority-class rate. Per-post sentiment is noisy, and its value is in aggregation.
+- Significance tests average the cross-section per bar time (Diebold-Mariano on per-bar mean loss differentials; hit-rate p-values use one effective observation per bar), because the 5 stocks of an exchange move together.
 - This is research code, not investment advice.
 
 ## Layout

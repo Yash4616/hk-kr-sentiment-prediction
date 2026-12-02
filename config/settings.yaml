@@ -7,7 +7,7 @@ bar_interval: 60m
 apify:
   cheerio_actor: apify/cheerio-scraper        # official Apify actor
   playwright_actor: apify/playwright-scraper  # official Apify actor
-  run_timeout_secs: 3000
+  run_timeout_secs: 5400
 
 exchanges:
   HK:
@@ -85,7 +85,7 @@ sources:
   telegram:
     # public Chinese-language finance channels with daily HK large-cap coverage
     channels: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin]
-    max_pages_per_channel: 150
+    max_pages_per_channel: 400
   lihkg:
     category_id: 15          # 財經台
     max_scrolls: 40
@@ -93,7 +93,7 @@ sources:
     max_pages_per_thread: 6
   naver:
     page_size: 100
-    max_pages_per_ticker: 220
+    max_pages_per_ticker: 450
   daum:
     max_list_pages_per_ticker: 40
 

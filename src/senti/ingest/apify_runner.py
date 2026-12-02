@@ -173,6 +173,22 @@ def run_jobs(settings: Settings, jobs: list[SourceJob], run_id: str) -> dict[str
     return results
 
 
+def collect_runs(settings: Settings, apify_runs: dict[str, str], run_id: str, wait: bool = True) -> dict[str, int]:
+    """Download (and archive) the datasets of already-started Apify runs, e.g. {"naver": "<apify run id>"}."""
+    client = ApifyClient(settings.apify_token)
+    counts = {}
+    for source, rid in apify_runs.items():
+        rc = client.run(rid)
+        info = rc.wait_for_finish() if wait else rc.get()
+        items = [i for i in client.dataset(info.default_dataset_id).iterate_items() if i and not i.get("#error")]
+        archive(source, run_id, items)
+        counts[source] = len(items)
+        with (RAW / "apify_runs.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"source": source, "actor_id": info.act_id, "apify_run_id": rid,
+                                "status": str(getattr(info.status, "value", info.status)), "items": len(items), "run_id": run_id}) + "\n")
+    return counts
+
+
 def archive(source: str, run_id: str, items: list[dict]) -> Path:
     d = RAW / source
     d.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,7 @@ def _norm_hash(text: str) -> str:
 
 
 def _tickers_for(row, settings: Settings) -> list[str]:
-    if row.ticker:
+    if isinstance(row.ticker, str) and row.ticker:
         return [row.ticker]
     ex = settings.exchanges[row.exchange]
     found = match_tickers(row.text_clean, ex)
@@ -40,7 +40,7 @@ def _tickers_for(row, settings: Settings) -> list[str]:
 
 def prepare_posts(posts: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     df = posts.copy()
-    df["ticker"] = df["ticker"].where(df["ticker"].notna(), None)
+    df["ticker"] = df["ticker"].astype(object).where(df["ticker"].notna(), None)
     df["text_clean"] = df["text"].map(clean)
     df["lang"] = df["text_clean"].map(detect_lang)
     df["tickers"] = [_tickers_for(r, settings) for r in df.itertuples(index=False)]

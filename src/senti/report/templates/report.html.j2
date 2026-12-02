@@ -650,7 +650,7 @@ footer p { max-width: 90ch; }
   <div class="wrap">
     <div class="ph">
       <h2>Model validation</h2>
-      <p>Every forecast on this page is for the next hourly bar and was made without seeing it: models are trained on an expanding window, with one bar of embargo between training and test, and the last trading day is held out and used once. Errors are in price units, so compare models within an exchange, not across.</p>
+      <p>Every forecast on this page is for the next hourly bar and was made without seeing it: models are trained on an expanding window, with one bar of embargo between training and test, and the last trading day is held out and used once. Errors (MAE, RMSE) are in basis points of return, so they compare across HKD and KRW names; MAPE is the average absolute price error in %.</p>
     </div>
 
     {% for ex in ['HK', 'KR'] %}
@@ -666,7 +666,7 @@ footer p { max-width: 90ch; }
       <div class="tablewrap">
         <table class="mt">
           <caption class="sr">{{ v.label }} walk-forward metrics by model</caption>
-          <thead><tr><th scope="col">Model</th><th scope="col">MAE</th><th scope="col">RMSE</th><th scope="col">MAPE %</th><th scope="col">Hit rate</th><th scope="col" title="Binomial p-value against a coin flip">Hit p</th><th scope="col" title="Spearman rank correlation of predicted and actual change">IC</th><th scope="col">n</th><th scope="col" title="Change in MAE against the random walk, negative is better">MAE vs random walk</th></tr></thead>
+          <thead><tr><th scope="col">Model</th><th scope="col">MAE (bp)</th><th scope="col">RMSE (bp)</th><th scope="col">MAPE %</th><th scope="col">Hit rate</th><th scope="col" title="Binomial p-value against a coin flip">Hit p</th><th scope="col" title="Spearman rank correlation of predicted and actual change">IC</th><th scope="col">n</th><th scope="col" title="Change in MAE against the random walk, negative is better">MAE vs random walk</th></tr></thead>
           <tbody>
             {% for m in v.table.rows %}
             <tr class="{{ 'best' if m.best else '' }} {{ 'base' if m.base else '' }}">
@@ -688,7 +688,7 @@ footer p { max-width: 90ch; }
           {% if v.ablation_rows %}
           <div class="tablewrap" style="margin-top: 8px; border: 0">
             <table class="mt" style="min-width: 0">
-              <thead><tr><th scope="col">Inputs</th><th scope="col">MAE</th><th scope="col">RMSE</th><th scope="col">Hit rate</th></tr></thead>
+              <thead><tr><th scope="col">Inputs</th><th scope="col">MAE (bp)</th><th scope="col">RMSE (bp)</th><th scope="col">Hit rate</th></tr></thead>
               <tbody>{% for a in v.ablation_rows %}<tr><td>{{ a.features }}</td><td>{{ a.mae }}</td><td>{{ a.rmse }}</td><td>{{ a.hit }}</td></tr>{% endfor %}</tbody>
             </table>
           </div>
@@ -734,8 +734,8 @@ footer p { max-width: 90ch; }
           {% if v.holdout %}
           <p class="cap">{{ v.holdout.model }} on the last trading day, which no model saw during training or tuning.</p>
           <div class="tiles">
-            <div class="tile"><div class="k">MAE</div><div class="v">{{ v.holdout.mae }}</div></div>
-            <div class="tile"><div class="k">RMSE</div><div class="v">{{ v.holdout.rmse }}</div></div>
+            <div class="tile"><div class="k">MAE (bp)</div><div class="v">{{ v.holdout.mae }}</div></div>
+            <div class="tile"><div class="k">RMSE (bp)</div><div class="v">{{ v.holdout.rmse }}</div></div>
             <div class="tile"><div class="k">Hit rate</div><div class="v">{{ v.holdout.hit }}</div></div>
             <div class="tile"><div class="k">Bars</div><div class="v">{{ v.holdout.n }}</div></div>
           </div>
@@ -759,7 +759,7 @@ footer p { max-width: 90ch; }
           <div class="tile"><div class="k">Scored</div><div class="v">{{ live.n_scored }}</div></div>
           <div class="tile"><div class="k">Waiting for the bar</div><div class="v">{{ live.n_pending }}</div></div>
           <div class="tile"><div class="k">Direction hit rate</div><div class="v">{{ live.hit_rate }}</div></div>
-          <div class="tile"><div class="k">Mean absolute error</div><div class="v">{{ live.mape }}</div></div>
+          <div class="tile"><div class="k">Mean absolute error, % of price</div><div class="v">{{ live.mape }}</div></div>
         </div>
         <div class="tablewrap">
           <table class="live">

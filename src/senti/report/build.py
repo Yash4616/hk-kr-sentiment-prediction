@@ -783,7 +783,7 @@ def _ablation_fig(abl: list[dict]) -> go.Figure | None:
     maes = [_f(a["mae"]) for a in rows]
     hits = [_f(a.get("hit_rate")) * 100 for a in rows]
     best_mae = int(np.argmin(maes))
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.06, subplot_titles=("MAE, lower is better", "Hit rate (%), 50 is a coin flip"))
+    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.06, subplot_titles=("MAE (bp of return), lower is better", "Hit rate (%), 50 is a coin flip"))
     for col, (vals, fmt) in enumerate(((maes, "{:,.3f}"), (hits, "{:.1f}")), start=1):
         best = best_mae if col == 1 else (int(np.nanargmax(vals)) if np.isfinite(vals).any() else None)
         fig.add_trace(
@@ -907,7 +907,7 @@ def _model_table(ex: str, ex_metrics: dict) -> dict | None:
         rows.append(
             dict(
                 key=m, label=MODEL_LABEL.get(m, m), best=(m == best), base=(m == "random_walk"),
-                mae=fmt_num(mae, 3), rmse=fmt_num(s.get("rmse"), 3), mape=fmt_num(s.get("mape"), 3), hit=fmt_pct(s.get("hit_rate"), 1, scale=100.0),
+                mae=fmt_num(mae, 1), rmse=fmt_num(s.get("rmse"), 1), mape=fmt_num(s.get("mape"), 3), hit=fmt_pct(s.get("hit_rate"), 1, scale=100.0),
                 hit_p=fmt_p(s.get("hit_p")), ic=fmt_num(s.get("ic"), 3, sign=True), n=fmt_int(s.get("n")),
                 delta=fmt_pct(delta, 1, sign=True), delta_cls=("bull" if delta < 0 else "bear") if math.isfinite(delta) else "neu",
             )
@@ -932,12 +932,25 @@ def _validation_ex(d: Data, ex: str, figs: Figs, symbols: list[str]) -> dict:
             f"{'lower' if change < 0 else 'higher'} than a random walk and it calls the direction right "
             f"{fmt_pct(b.get('hit_rate'), 1, scale=100.0)} of the time (p = {fmt_p(b.get('hit_p'))} against a coin flip)."
         )
+    elif out["table"] and best == "random_walk":
+        bl = m.get("best_learned_model")
+        bm = models.get(bl) or {}
+        if _ok(bm.get("mae")) and _ok(rw.get("mae")):
+            change = (_f(bm["mae"]) / _f(rw["mae"]) - 1) * 100
+            out["verdict"] = (
+                f"For {EXCHANGES[ex]['label']}, no learned model beat a random walk out of sample. The closest, "
+                f"{MODEL_LABEL.get(bl, bl)}, has an MAE {fmt_pct(abs(change), 1)} {'lower' if change < 0 else 'higher'} "
+                f"and calls the direction right {fmt_pct(bm.get('hit_rate'), 1, scale=100.0)} of the time "
+                f"(p = {fmt_p(bm.get('hit_p'))} against a coin flip)."
+            )
+        else:
+            out["verdict"] = f"For {EXCHANGES[ex]['label']}, no learned model beat a random walk out of sample."
     elif out["table"]:
         out["verdict"] = f"For {EXCHANGES[ex]['label']}, {MODEL_LABEL.get(best, best)} is the best model on this sample; no random-walk comparison is available."
     # ablation
     abl = m.get("ablation") if isinstance(m.get("ablation"), list) else []
     out["ablation_rows"] = [
-        dict(features=str(a.get("features", "")), mae=fmt_num(a.get("mae"), 3), rmse=fmt_num(a.get("rmse"), 3), hit=fmt_pct(a.get("hit_rate"), 1, scale=100.0))
+        dict(features=str(a.get("features", "")), mae=fmt_num(a.get("mae"), 1), rmse=fmt_num(a.get("rmse"), 1), hit=fmt_pct(a.get("hit_rate"), 1, scale=100.0))
         for a in abl if isinstance(a, dict)
     ]
     fig = _ablation_fig(abl)
@@ -1091,7 +1104,7 @@ def _exchange_ctx(d: Data, ex: str, rows: list[dict], figs: Figs, cov: dict[str,
     # bubble
     ctx["bubble"] = figs.add(f"fig-bubble-{ex}", _bubble_fig(rows), 400, f"{ex} bubble chart of sentiment against post volume") if rows else None
     # heatmap
-    heat = _heat_frames(d, ex, symbols)
+    heat = _heat_frames(d, ex, symbols) if symbols else None
     if heat:
         labels, social, news = heat
         ctx["heat"] = figs.add(f"fig-heat-{ex}", _heat_fig(labels, social, news, names), 110 + 29 * len(labels), f"{ex} heatmap of mean sentiment by ticker and day")
@@ -1145,7 +1158,7 @@ def _takeaways(boards: dict[str, list[dict]], val: dict[str, dict]) -> list[dict
         out.append(dict(title=f"{EXCHANGES[ex]['label']}", ex=ex, lines=lines))
     verdicts = [v["verdict"] for v in val.values() if v.get("verdict")]
     if verdicts:
-        lines = verdicts[:2] + ["Gains over a random walk are small, so read them next to the validation tab."]
+        lines = verdicts[:2] + ["Hourly returns are close to a random walk over a 10-day window; the validation tab shows each model, the ablation and the significance tests."]
     else:
         lines = ["Model metrics are not available for this run."]
     out.append(dict(title="Does it predict?", ex="", lines=lines))

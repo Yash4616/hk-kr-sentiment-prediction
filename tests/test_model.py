@@ -90,3 +90,19 @@ def test_stop_and_target_on_correct_sides():
     assert p.side == "Long" and p.stop < 100 < p.target and p.rr >= 1.5
     q = suggest_position(100, -0.01, 0.3, -0.3, [{"price": 96}, {"price": 92}], [{"price": 101}], atr=1.0)
     assert q.side == "Short" and q.target < 100 < q.stop
+
+
+def test_prepare_matches_hk_posts_without_board_ticker():
+    from senti.config import load_settings
+    from senti.nlp.prepare import prepare_posts
+
+    posts = pd.DataFrame({
+        "post_id": ["a", "b", "c"], "source": ["telegram", "lihkg", "naver"], "exchange": ["HK", "HK", "KR"],
+        "ticker": [None, None, "005930"], "text": ["#腾讯 业绩超预期", "阿里今日插水", "삼전 가즈아"],
+        "ts_utc": pd.to_datetime(["2026-12-01T01:00Z"] * 3, utc=True), "likes": [1, 2, 3], "dislikes": [np.nan] * 3,
+        "replies": [np.nan] * 3, "reposts": [np.nan] * 3, "views": [10, np.nan, 5], "author_id": ["x", "y", "z"],
+        "author_followers": [8700, np.nan, np.nan], "url": ["u"] * 3, "context": ["", "", ""],
+    })
+    posts["ticker"] = posts["ticker"].astype("str")  # pandas string dtype turns None into NaN
+    out = prepare_posts(posts, load_settings())
+    assert sorted(out["ticker"]) == ["005930", "0700", "9988"]

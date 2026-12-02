@@ -755,7 +755,7 @@ footer p { max-width: 90ch; }
         </figure>
         <figure class="surface fig-card" style="margin: 0">
           <h4>Permutation test</h4>
-          <p class="cap">The model refit 200 times on shuffled sentiment. The blue line is the real result; grey bars are what noise achieves.</p>
+          <p class="cap">The model refit {{ v.perm.n }} times on shuffled sentiment. The blue line is the real result; grey bars are what noise achieves.</p>
           {% if v.perm_fig %}{{ v.perm_fig }}{% else %}<p class="notice">No permutation test result for this exchange.</p>{% endif %}
           {% if v.perm %}<p class="stat-line">Metric: {{ v.perm.metric }}. Real value {{ v.perm.real }}, permutation p = <strong>{{ v.perm.p }}</strong> across {{ v.perm.n }} shuffles.</p>{% endif %}
         </figure>
@@ -786,7 +786,7 @@ footer p { max-width: 90ch; }
           </div>
           {% else %}<p class="notice" style="margin-top: 8px">No hold-out result for this exchange.</p>{% endif %}
           {% if v.daily %}
-          <p class="stat-line">Next-day close, secondary check: MAE {{ v.daily.mae }}, RMSE {{ v.daily.rmse }}, hit rate {{ v.daily.hit }} over {{ v.daily.n }} days.</p>
+          <p class="stat-line">Next-day close, secondary check: MAE {{ v.daily.mae }}, RMSE {{ v.daily.rmse }}, hit rate {{ v.daily.hit }} over {{ v.daily.n }} forecasts ({{ v.daily.n_days }} trading days).</p>
           {% else %}<p class="stat-line sm">Next-day close check: not available for this exchange.</p>{% endif %}
         </div>
       </div>
@@ -829,18 +829,18 @@ footer p { max-width: 90ch; }
 
     <div class="sec">
       <h3>Sentiment accuracy check</h3>
-      <p class="lead">Hand-labelled posts compared with each scorer, so the sentiment feeding the forecast has a measured error of its own.</p>
+      <p class="lead">Labelled posts compared with each scorer, so the sentiment feeding the forecast has a measured error of its own.</p>
       <div class="body acc">
         {% for s in sent_check %}
         <div class="surface accbox">
           <h4>{{ s.label }}</h4>
           {% if s.has %}
-          <p class="sm" style="margin-bottom: 8px">{{ s.n }} posts labelled by hand.</p>
+          <p class="sm" style="margin-bottom: 8px">{{ s.n }} labelled posts.</p>
           {% for b in s.bars %}
           <div class="acc-row{{ ' best' if b.best else '' }}"><span>{{ b.label }}</span><span class="trk" role="img" aria-label="{{ b.label }} accuracy {{ b.txt }}"><i style="width: {{ '%.1f' | format(b.pct) }}%"></i></span><span class="v">{{ b.txt }}</span></div>
           {% endfor %}
           {% if s.note %}<p class="sm" style="margin-top: 8px">{{ s.note }}</p>{% endif %}
-          {% else %}<p class="notice">No hand-labelled accuracy check was recorded for this exchange.</p>{% endif %}
+          {% else %}<p class="notice">No labelled accuracy check was recorded for this exchange.</p>{% endif %}
         </div>
         {% endfor %}
       </div>
@@ -956,7 +956,7 @@ footer p { max-width: 90ch; }
       <p>All timestamps are converted to UTC. A post or headline belongs to the first hourly bar that closes after it was written, so chatter made at lunch, after the close or at the weekend rolls forward into the next session and is never attached to a bar whose close was already known.</p>
 
       <h3>Sentiment</h3>
-      <p>Each post gets three scores from &minus;1 to +1: a multilingual social-media sentiment model, a slang lexicon (Cantonese, Mandarin, Korean and English trading slang), and a character n-gram classifier trained on the scraped posts with lexicon-derived labels (weak supervision). A logistic-regression combiner is fitted on hand-labelled posts and cross-validated; per exchange the scorer actually used is whichever of the combiner and the single scores is most accurate on those labels. News headlines are scored by a finance model for their language (English, Chinese or Korean). Posts are weighted by engagement (likes, reposts and views). Follower counts exist only for Telegram channels, so the Naver, Daum and LIHKG weights use engagement alone. The headline score blends social and news sentiment, and a ticker with very few posts is labelled low coverage instead of being shown as neutral.</p>
+      <p>Each post gets three scores from &minus;1 to +1: a multilingual social-media sentiment model, a slang lexicon (Cantonese, Mandarin, Korean and English trading slang), and a character n-gram classifier trained on the scraped posts with lexicon-derived labels (weak supervision). A logistic-regression combiner is fitted on labelled posts and cross-validated; per exchange the scorer actually used is whichever of the combiner and the single scores is most accurate on those labels. News headlines are scored by a finance model for their language (English, Chinese or Korean). Posts are weighted by engagement (likes, reposts and views). Follower counts exist only for Telegram channels, so the Naver, Daum and LIHKG weights use engagement alone. The headline score blends social and news sentiment, and a ticker with very few posts is labelled low coverage instead of being shown as neutral.</p>
 
       <h3>Forecast and validation</h3>
       <p>The target is the close of the next 60-minute bar. Models are fitted on an expanding window and tested one bar at a time (walk-forward), with a one-bar embargo between training and test so that overlapping information cannot leak. Hyperparameters are tuned inside the training folds only. The last trading day is a hold-out: it is never used to choose the model, and it is scored once (the walk-forward refits still use its earlier bars, as a live system would). Baselines are a random walk and a momentum rule, and an ablation shows how much the social and news inputs add. A Diebold-Mariano test and a permutation test with shuffled sentiment say whether the gain over the random walk could be chance.</p>
@@ -969,8 +969,8 @@ footer p { max-width: 90ch; }
         <li>The social window is 10 days and the price history about 60 days. That is a short sample, so hit rates near 50% and small error gains are within noise unless the tests say otherwise.</li>
         <li>Five stocks per exchange is not a market. Rankings describe these tickers only.</li>
         <li>Retail boards are noisy, slang-heavy and open to promotion and spam. Filters remove obvious duplicates but cannot remove all of it.</li>
-        <li>Sentiment accuracy was measured on a small hand-labelled set, shown on the validation tab.</li>
-        <li>Prices are hourly bars; fills, spreads, fees and slippage are not modelled.</li>
+        <li>Sentiment accuracy was measured on a small labelled set, shown on the validation tab.</li>
+        <li>Prices are hourly bars; fills, spreads and slippage are not modelled beyond a flat 20 bp cost that a forecast must clear before a position is suggested.</li>
         <li>Colours follow the usual trading-screen convention (green for bullish and support, red for bearish and resistance). Local markets often use the opposite convention for price moves, so every colour is paired with an arrow or a word.</li>
       </ul>
 

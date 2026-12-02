@@ -1,12 +1,12 @@
 """Post sentiment: lexicon + multilingual model + weakly supervised classifier, combined by a learned layer.
 
-1. Slang lexicon score (hand-built, never tuned on the hand labels).
+1. Slang lexicon score (hand-built, never tuned on the labels).
 2. Multilingual transformer score (P(pos) - P(neg)).
 3. Weak supervision: for each exchange, posts the lexicon is confident about (|score| >= 0.45) and posts
    with no lexicon hit form noisy bullish / bearish / neutral labels. A character n-gram logistic
    regression trained on them learns context the lexicon misses (it works for Cantonese and Korean
-   without a tokenizer). Hand-labelled posts are excluded from this training data.
-4. A multinomial logistic regression combines the three, fitted on the hand-labelled posts and
+   without a tokenizer). Labelled posts are excluded from this training data.
+4. A multinomial logistic regression combines the three, fitted on the labelled posts and
    reported with repeated stratified cross-validation (see ``calibrate.py``).
 """
 from __future__ import annotations
@@ -94,7 +94,7 @@ def score_social(prepared: pd.DataFrame, corpus: pd.DataFrame, gold: pd.DataFram
     """Score ``prepared`` posts (one row per post x ticker).
 
     ``corpus``: every scraped post (columns exchange, post_id, text), used for weak supervision.
-    ``gold``: hand-labelled posts (exchange, post_id, text_clean, label) used to fit and check the combiner.
+    ``gold``: labelled posts (exchange, post_id, text_clean, label) used to fit and check the combiner.
     Returns the scored frame and the accuracy report."""
     max_chars = int(cfg.get("max_chars", 240))
     df = prepared.copy()
@@ -139,7 +139,7 @@ def score_social(prepared: pd.DataFrame, corpus: pd.DataFrame, gold: pd.DataFram
             gold.loc[gk, "m_lang"] = silver_score(vec, clf, gold.loc[gk, "text_clean"])
         log.info("%s: weak-supervision classifier trained on %d posts", ex, n)
 
-    # combiner, fitted on the hand labels and checked by cross-validation; the scorer actually used
+    # combiner, fitted on the labels and checked by cross-validation; the scorer actually used
     # per exchange is the best of the combiner and the single components on the labels
     report = {}
     if gold is not None and len(gold) >= 60 and use_model:

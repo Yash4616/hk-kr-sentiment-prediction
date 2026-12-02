@@ -200,7 +200,7 @@ def _ago(ts: Any, ref: pd.Timestamp | None) -> str:
         return ""
     h = (r - t).total_seconds() / 3600
     if h < 0:
-        return "just now"
+        return "today"
     if h < 1:
         return f"{int(h * 60)}m ago"
     if h < 48:
@@ -1010,7 +1010,8 @@ def _validation_ex(d: Data, ex: str, figs: Figs, symbols: list[str]) -> dict:
     )
     dy = m.get("daily") if isinstance(m.get("daily"), dict) else None
     out["daily"] = (
-        dict(mae=fmt_num(dy.get("mae"), 3), rmse=fmt_num(dy.get("rmse"), 3), hit=fmt_pct(dy.get("hit_rate"), 1, scale=100.0), n=fmt_int(dy.get("n"))) if dy else None
+        dict(mae=fmt_num(dy.get("mae"), 3), rmse=fmt_num(dy.get("rmse"), 3), hit=fmt_pct(dy.get("hit_rate"), 1, scale=100.0), n=fmt_int(dy.get("n")),
+             n_days=fmt_int(dy.get("n_days"))) if dy else None
     )
     # out-of-sample figures
     o = _oos_frame(d, ex, str(m.get("best_learned_model") or best))

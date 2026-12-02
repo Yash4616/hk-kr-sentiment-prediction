@@ -1,8 +1,8 @@
-"""Learned sentiment combiner, fitted on the hand-labelled posts in data/labels/gold.csv.
+"""Learned sentiment combiner, fitted on the labelled posts in data/labels/gold.csv.
 
-Inputs per post ("components"): the multilingual model score, a language-specific finance
-model score (Korean / Chinese, 0 for other languages), the slang-lexicon score, whether the
-lexicon matched anything, and the language. A multinomial logistic regression maps them to
+Inputs per post ("components"): the multilingual model score (m_social), the weak-supervision
+classifier score (m_lang, see nlp/ensemble.py), the slang-lexicon score, whether the lexicon
+matched anything, and the language. A multinomial logistic regression maps them to
 bearish / neutral / bullish. The final sentiment is P(bullish) - P(bearish).
 
 Accuracy is measured with repeated stratified cross-validation, against every single

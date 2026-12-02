@@ -1,6 +1,6 @@
 # HK & KR Retail Sentiment → n+1 Price Prediction
 
-A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX)** and **5 KOSPI (KRX)** stocks with **Apify**, adds recent news from **Exa**, scores sentiment with a multilingual model, a Cantonese/Korean retail-slang lexicon and a weakly supervised classifier (checked against hand labels), aligns everything to **UTC hourly price bars**, and predicts the **next bar's price (n+1)**. Predictions are scored with walk-forward out-of-sample validation and a live forward check. The output is a self-contained visual report per exchange.
+A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX)** and **5 KOSPI (KRX)** stocks with **Apify**, adds recent news from **Exa**, scores sentiment with a multilingual model, a Cantonese/Korean retail-slang lexicon and a weakly supervised classifier (checked against labels), aligns everything to **UTC hourly price bars**, and predicts the **next bar's price (n+1)**. Predictions are scored with walk-forward out-of-sample validation, and each run's live forecasts are logged for `senti check` to score once the next bars print. The output is a self-contained visual report per exchange.
 
 <!-- results:start -->
 ## Results (10-day window ending 02 Dec 2026 09:05 UTC)
@@ -11,12 +11,12 @@ _Generated from `data/processed/metrics.json` and the snapshot by `python -m sen
 |---|---|---|
 | Social posts matched to the 5 stocks | 743 (LIHKG 24, Telegram 719) | 100,207 (Naver 99,469, Telegram 353, Daum 200, Blind 185) |
 | Exa news items | 144 | 139 |
-| Sentiment accuracy on hand labels (scorer used) | 64.9% (combiner; majority class 41.1%; 112 labels) | 56.5% (weak supervision; majority class 38.1%; 147 labels) |
+| Sentiment accuracy on labels (scorer used) | 64.9% (combiner; majority class 41.1%; 112 labels) | 56.5% (weak supervision; majority class 38.1%; 147 labels) |
 | Walk-forward predictions (hourly, n+1) | 180 | 145 |
 | Random walk RMSE (bp) | 128.4 | 133.7 |
 | Best learned model, RMSE (bp) | lgbm_all 132.0 | ridge_all 141.1 |
 | Best learned model, direction hit rate | 61.3% (p = 0.12) | 44.5% (p = 0.77) |
-| Diebold-Mariano vs random walk | stat +0.37, p = 0.712 | stat +2.05, p = 0.049 |
+| Diebold-Mariano vs random walk (+ = model worse) | stat +0.37, p = 0.712 | stat +2.05, p = 0.049 (significantly worse) |
 | Ablation RMSE: price only → all features | 144.3 → 141.3 | 143.2 → 141.1 |
 | Permutation test (sentiment shuffled), p | 0.04 | 0.71 |
 | Hold-out day, hit rate | 59% over 30 predictions | 36% over 25 predictions |
@@ -135,7 +135,7 @@ Apify (cheerio / playwright) ─┐
 Exa news ─────────────────────┼─► normalise (UTC) ─► clean · language · ticker match · spam/dup filter
 Yahoo 60m + 1d bars ──────────┘            │
                                            ▼
-      sentiment: multilingual model · slang lexicon · weak-supervision classifier ─► best scorer on hand labels
+      sentiment: multilingual model · slang lexicon · weak-supervision classifier ─► best scorer on labels
                                            ▼
         per-bar features: mentions, engagement-weighted & decayed sentiment,
         abnormal buzz (mention z-score), bull ratio, disagreement, news sentiment, social−news gap
@@ -151,7 +151,7 @@ Yahoo 60m + 1d bars ──────────┘            │
 - *Multilingual model:* `cardiffnlp/twitter-xlm-roberta-base-sentiment`.
 - *Lexicon:* hand-built retail-slang lexicons (~160 Cantonese/Chinese, ~115 Korean, ~90 English terms) with negation handling. Examples: 上車 / 坐艇 / 割韭菜 / 插水; 떡상 / 떡락 / 가즈아 / 손절 / 물렸다 / 줍줍.
 - *Weak supervision:* a character n-gram TF-IDF + logistic regression per exchange, trained on scraped posts the lexicon labels confidently (labelled posts and their re-posted copies are excluded). Posts it trained on get out-of-fold scores, so they are scored like unseen posts.
-- *Choice of scorer:* 259 hand-labelled posts (`data/labels/gold.csv`) fit a logistic-regression combiner of the three scores, checked by repeated stratified cross-validation. Per exchange the scorer used is whichever of the combiner and the single scores is most accurate on the labels. Accuracy is also reported re-weighted to the mix of sources actually scored, with the share of scored posts whose source is represented in the labels.
+- *Choice of scorer:* 259 labelled posts (`data/labels/gold.csv`) fit a logistic-regression combiner of the three scores, checked by repeated stratified cross-validation. Per exchange the scorer used is whichever of the combiner and the single scores is most accurate on the labels. Accuracy is also reported re-weighted to the mix of sources actually scored, with the share of scored posts whose source is represented in the labels.
 - *News:* finance models per article language: `ProsusAI/finbert` (en), `yiyanghkust/finbert-tone-chinese` (zh), `snunlp/KR-FinBert-SC` (ko).
 - *Engagement weight:* `(1 + log1p(likes + 2·reposts + 0.01·views)) · (1 + 0.1·log1p(followers))`.
 
@@ -161,6 +161,8 @@ Yahoo 60m + 1d bars ──────────┘            │
 3. volume-profile high-volume nodes;
 4. round-number magnets;
 5. **crowd levels**, the price targets retail traders type in their posts ("7만원 지지", "400撐", "目標價450"), weighted by engagement.
+
+If fewer than two levels survive on a side, the list is padded with ATR multiples (shown as an "atr" source).
 
 Candidates within 0.5 × ATR are merged, and a level's strength grows with the number of *different* methods that agree on it.
 
@@ -208,5 +210,5 @@ src/senti/    ingest/ · nlp/ · features/ · model/ · signals/ · report/ · p
 tests/        pytest suite (time alignment, parsing, NLP, levels, models, report)
 data/         raw/ (archived Apify output) · interim/ · processed/ · labels/
 reports/      HTML reports written by `senti report`
-docs/         brief, plan, roadmap
+docs/         the assignment brief
 ```

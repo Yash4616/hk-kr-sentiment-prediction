@@ -166,7 +166,7 @@ def test_nan_metrics_and_empty_pieces_render_as_dashes(tmp_path):
     assert "No hold-out result" in html
     assert "No ablation results" in html
     assert "not available for this exchange" in html
-    assert "No hand-labelled accuracy check" in html
+    assert "No labelled accuracy check" in html
 
 
 def test_empty_snapshot_renders_notice(tmp_path):

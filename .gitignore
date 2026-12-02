@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+data/raw/
+data/interim/
+data/processed/*.parquet
+*.egg-info/
+.hf_cache/
+reports/demo_report.html
+*.docx
+data/demo_processed/

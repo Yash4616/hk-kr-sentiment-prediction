@@ -1,0 +1,113 @@
+# Pipeline configuration. Secrets are read from .env, never from this file.
+
+window_days: 10            # social + news look-back
+price_lookback_days: 60    # bars used for technicals and support/resistance
+bar_interval: 60m
+
+apify:
+  cheerio_actor: apify/cheerio-scraper        # official Apify actor
+  playwright_actor: apify/playwright-scraper  # official Apify actor
+  run_timeout_secs: 3000
+
+exchanges:
+  HK:
+    name: Hong Kong Exchanges (Hang Seng)
+    tz: Asia/Hong_Kong
+    currency: HKD
+    sessions: [["09:30", "12:00"], ["13:00", "16:00"]]
+    sources: [lihkg, telegram]
+    # general market words used to pick LIHKG threads that discuss HK stocks
+    market_words: [港股, 恒指, 恆指, 大市, 牛熊, 窩輪, 輪證, 科指, 恒生, 恆生, 港交所, 國指]
+    tickers:
+      - symbol: "0700"
+        yf: 0700.HK
+        name: Tencent Holdings
+        aliases: [騰訊, 腾讯, 鵝廠, 鹅厂, 企鵝, Tencent, TCEHY]
+        code_aliases: ["0700", "00700", "700"]
+      - symbol: "9988"
+        yf: 9988.HK
+        name: Alibaba Group
+        aliases: [阿里巴巴, 阿里, Alibaba, BABA]
+        code_aliases: ["9988", "09988"]
+      - symbol: "3690"
+        yf: 3690.HK
+        name: Meituan
+        aliases: [美團, 美团, Meituan]
+        code_aliases: ["3690", "03690"]
+      - symbol: "1810"
+        yf: 1810.HK
+        name: Xiaomi Corp
+        aliases: [小米集團, 小米集团, 雷軍, 雷军, Xiaomi]
+        ambiguous_aliases: [小米]          # needs a finance word nearby
+        code_aliases: ["1810", "01810"]
+      - symbol: "1211"
+        yf: 1211.HK
+        name: BYD Company
+        aliases: [比亞迪, 比亚迪, BYD]
+        code_aliases: ["1211", "01211"]
+
+  KR:
+    name: Korea Exchange (KOSPI)
+    tz: Asia/Seoul
+    currency: KRW
+    sessions: [["09:00", "15:30"]]
+    sources: [naver, daum]
+    market_words: [코스피, 주가, 주식, 매수, 매도]
+    tickers:
+      - symbol: "005930"
+        yf: 005930.KS
+        name: Samsung Electronics
+        aliases: [삼성전자, 삼전, Samsung Electronics]
+        code_aliases: ["005930"]
+      - symbol: "000660"
+        yf: 000660.KS
+        name: SK hynix
+        aliases: [SK하이닉스, 하이닉스, 하닉, SK hynix]
+        code_aliases: ["000660"]
+      - symbol: "373220"
+        yf: 373220.KS
+        name: LG Energy Solution
+        aliases: [LG에너지솔루션, 엘지에너지솔루션, 엘엔솔, LGES]
+        code_aliases: ["373220"]
+      - symbol: "005380"
+        yf: 005380.KS
+        name: Hyundai Motor
+        aliases: [현대차, 현대자동차, Hyundai Motor]
+        code_aliases: ["005380"]
+      - symbol: "035420"
+        yf: 035420.KS
+        name: NAVER Corp
+        aliases: [네이버, NAVER]
+        code_aliases: ["035420"]
+
+sources:
+  telegram:
+    # public Chinese-language finance channels with daily HK large-cap coverage
+    channels: [FinanceNewsDaily, fnnew, eco_cn, golden_wind_news, astock233, chinesecaixin]
+    max_pages_per_channel: 150
+  lihkg:
+    category_id: 15          # 財經台
+    max_scrolls: 40
+    max_threads: 90
+    max_pages_per_thread: 6
+  naver:
+    page_size: 100
+    max_pages_per_ticker: 220
+  daum:
+    max_list_pages_per_ticker: 40
+
+news:
+  results_per_query: 15
+
+sentiment:
+  social_model: cardiffnlp/twitter-xlm-roberta-base-sentiment
+  news_model: ProsusAI/finbert
+  model_weight: 0.6        # final = w*model + (1-w)*lexicon
+  max_chars: 240
+  batch_size: 64
+
+model:
+  min_train_bars: 12       # per ticker, before first walk-forward test point
+  embargo_bars: 1
+  holdout_days: 1
+  cost_bps: 20

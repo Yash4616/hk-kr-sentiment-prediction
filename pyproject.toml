@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "senti"
+version = "1.0.0"
+description = "HKEX + KRX social sentiment pipeline with n+1 price prediction"
+authors = [{ name = "Yash Gurjar" }]
+requires-python = ">=3.11"
+dependencies = [
+  "apify-client", "exa-py", "yfinance", "pandas", "pyarrow", "numpy", "scipy",
+  "scikit-learn", "lightgbm", "plotly", "jinja2", "typer", "pyyaml", "python-dotenv",
+  "requests", "transformers", "torch",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+senti = "senti.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: hits real external services"]
+addopts = "-m 'not live'"

@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }}</title>
+<style>
+{% raw %}
+:root {
+  color-scheme: light;
+  --font-ui: system-ui, "Segoe UI", "Helvetica Neue", Arial, "Microsoft JhengHei", "Malgun Gothic", "Apple SD Gothic Neo", "PingFang HK", "Noto Sans CJK KR", sans-serif;
+  --font-sign: Bahnschrift, "DIN Alternate", "DIN Condensed", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", var(--font-ui);
+
+  --page: #edf0f4;
+  --surface: #ffffff;
+  --surface-2: #f5f7fa;
+  --ink: #17202b;
+  --ink-2: #536071;
+  --ink-3: #6f7c8b;
+  --line: #dde2e9;
+  --grid: #e6e9ee;
+  --axis: #c3cad3;
+  --accent: #1757ac;
+  --accent-wash: #e7eefa;
+
+  --bull: #0e8f6a;
+  --bear: #e0482a;
+  --neu: #8a94a1;
+  --bull-text: #0a6c51;
+  --bear-text: #b8361b;
+  --warn: #e39a00;
+  --warn-wash: #fdf3d9;
+  --info-wash: #e7eefa;
+
+  --src-lihkg: #257de0;
+  --src-telegram: #f2a600;
+  --src-naver: #6a4ce2;
+  --src-daum: #ee7fac;
+  --src-news: #6f7c8b;
+
+  --rail: #b7c4d6;
+  --heat-mid: #eceff3;
+  --code-bg: #17202b;
+  --code-fg: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0f1318;
+    --surface: #171c23;
+    --surface-2: #1d242c;
+    --ink: #e8edf2;
+    --ink-2: #a2aebc;
+    --ink-3: #8592a1;
+    --line: #2a323c;
+    --grid: #262e37;
+    --axis: #3b4551;
+    --accent: #6aabf1;
+    --accent-wash: #1c2a3f;
+    --bull-text: #3ecf9f;
+    --bear-text: #f28b72;
+    --warn-wash: #3a2f12;
+    --info-wash: #1c2a3f;
+    --src-telegram: #d28e05;
+    --src-lihkg: #338ced;
+    --src-naver: #9887ef;
+    --src-daum: #e24d8b;
+    --rail: #3a4757;
+    --heat-mid: #2a323b;
+    --code-bg: #e8edf2;
+    --code-fg: #17202b;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: auto; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 var(--font-ui);
+}
+[hidden] { display: none !important; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+h1, h2, h3, h4, h5 { margin: 0; font-family: var(--font-sign); font-variation-settings: "wdth" 88; font-weight: 700; line-height: 1.15; }
+p { margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 16px; }
+@media (min-width: 720px) { .wrap { padding: 0 28px; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--surface); padding: 8px 12px; z-index: 100; }
+.skip:focus { left: 8px; top: 8px; }
+.sm { font-size: 12.5px; color: var(--ink-2); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* masthead */
+.mast { background: var(--surface); border-bottom: 1px solid var(--line); }
+.mast-in { display: grid; gap: 14px 40px; padding-top: 26px; padding-bottom: 18px; align-items: end; }
+@media (min-width: 860px) { .mast-in { grid-template-columns: minmax(0, 1fr) auto; } }
+.mast h1 { font-size: clamp(1.9rem, 1.1rem + 2.6vw, 3.1rem); letter-spacing: -0.012em; font-variation-settings: "wdth" 80; }
+.mast .sub { margin-top: 10px; max-width: 64ch; color: var(--ink-2); }
+.asof { margin: 0; font-size: 13px; color: var(--ink-2); }
+.asof dt { font-family: var(--font-sign); font-weight: 700; font-size: 13px; color: var(--ink-2); }
+.asof dd { margin: 0; }
+.asof .t { font: 700 1.5rem/1.1 var(--font-sign); font-variation-settings: "wdth" 88; color: var(--ink); margin-top: 2px; }
+.cov { padding-bottom: 18px; display: grid; gap: 8px; }
+.cov-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.cov-row b { font-family: var(--font-sign); min-width: 2.2rem; }
+.chip-src { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; background: var(--surface); }
+.chip-src i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.chip-src strong { font-variant-numeric: tabular-nums; }
+.chip-src.zero { border-color: var(--warn); background: var(--warn-wash); }
+.chip-src.zero::after { content: "no data"; font-weight: 600; font-size: 12px; }
+
+.banners { display: grid; gap: 8px; padding-top: 14px; }
+.banner { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
+.banner .ic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--font-sign); color: #fff; background: var(--accent); margin-top: 1px; }
+.banner.warn { background: var(--warn-wash); border-color: var(--warn); }
+.banner.warn .ic { background: var(--warn); color: #17202b; }
+.banner.info { background: var(--info-wash); }
+
+/* route navigation */
+.route { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); margin-top: 14px; }
+.route ol { list-style: none; margin: 0; padding: 0; display: flex; }
+.route li { flex: 1 1 0; position: relative; text-align: center; }
+.route li::before { content: ""; position: absolute; top: 24px; left: 0; right: 0; height: 4px; background: var(--rail); }
+.route li:first-child::before { left: 50%; }
+.route li:last-child::before { right: 50%; }
+.route a { position: relative; display: block; padding: 14px 4px 10px; text-decoration: none; color: var(--ink-2); font: 700 15px/1.2 var(--font-sign); font-variation-settings: "wdth" 88; }
+.route .stop-dot { display: block; width: 18px; height: 18px; margin: 0 auto 6px; border-radius: 50%; background: var(--surface); border: 4px solid var(--rail); position: relative; z-index: 1; transition: transform .12s; }
+.route a:hover { color: var(--ink); }
+.route a[aria-selected="true"] { color: var(--ink); }
+.route a[aria-selected="true"] .stop-dot { width: 24px; height: 24px; margin-top: -3px; margin-bottom: 3px; background: var(--accent); border-color: var(--surface); box-shadow: 0 0 0 4px var(--accent); }
+.route a:focus-visible { outline-offset: -3px; }
+@media (max-width: 520px) { .route a { font-size: 13px; } }
+
+/* panels and headings */
+.panel { padding-bottom: 56px; }
+.ph { padding: 30px 0 8px; }
+.ph h2 { font-size: clamp(1.7rem, 1.2rem + 1.6vw, 2.4rem); }
+.ph p { margin-top: 8px; max-width: 70ch; color: var(--ink-2); }
+.sec { margin-top: 38px; }
+.sec > h3 { font-size: 1.35rem; }
+.sec > .lead { margin-top: 6px; max-width: 72ch; color: var(--ink-2); font-size: 14px; }
+.sec > .body { margin-top: 14px; }
+.surface { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: var(--surface); border-radius: 0 8px 8px 0; font-size: 14px; color: var(--ink-2); }
+.cols2 { display: grid; gap: 18px; }
+@media (min-width: 980px) { .cols2 { grid-template-columns: 1fr 1fr; } }
+.plot { width: 100%; min-width: 0; }
+.fig-card { padding: 14px 14px 8px; }
+.fig-card h4 { font-size: 1.05rem; margin-bottom: 2px; }
+.fig-card .cap { font-size: 12.5px; color: var(--ink-2); margin-bottom: 6px; }
+
+/* overview */
+.reads { display: grid; gap: 22px; margin-top: 20px; }
+@media (min-width: 900px) { .reads { grid-template-columns: repeat(3, 1fr); } .read + .read { border-left: 1px solid var(--line); padding-left: 24px; } }
+.read h3 { font-size: 1.25rem; margin-bottom: 8px; }
+.read p + p { margin-top: 8px; }
+.read p { font-size: 14.5px; color: var(--ink); max-width: 46ch; }
+.boards { display: grid; gap: 18px; margin-top: 22px; }
+@media (min-width: 980px) { .boards { grid-template-columns: 1fr 1fr; } }
+.board { padding: 16px 18px 12px; }
+.board-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.board-h h3 { font-size: 1.3rem; }
+.mini { list-style: none; margin: 0; padding: 0; }
+.mini li { display: grid; grid-template-columns: 38px minmax(0, 1.5fr) minmax(0, 1fr) 108px; gap: 10px; align-items: center; padding: 9px 0; position: relative; }
+.mini li:not(:last-child) { border-bottom: 1px solid var(--line); }
+.mini .stop-col { position: relative; align-self: stretch; display: grid; place-items: center; }
+.mini .stop-col::before { content: ""; position: absolute; left: 50%; margin-left: -2px; width: 4px; top: -9px; bottom: -9px; background: var(--rail); }
+.mini li:first-child .stop-col::before { top: 50%; }
+.mini li:last-child .stop-col::before { bottom: 50%; }
+.mini li:not(:last-child) .stop-col::before { bottom: -10px; }
+.mini .nm-col { min-width: 0; }
+.mini .nm { display: block; font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mbar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; display: flex; gap: 2px; }
+.mbar i { display: block; height: 100%; background: var(--c); border-radius: 4px; }
+.mini .mcount { font-size: 13px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.gauge { position: relative; height: 10px; }
+.gauge::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--grid); }
+.gauge::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--axis); }
+.gauge i { position: absolute; top: 1px; height: 8px; border-radius: 4px; background: var(--c); }
+.gauge-row { display: grid; gap: 5px; }
+.gauge-row .v { font-size: 13px; font-variant-numeric: tabular-nums; }
+.dir-col { display: grid; gap: 4px; justify-items: start; }
+@media (max-width: 640px) {
+  .mini li { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .mini li > .men-col, .mini li > .gauge-row { grid-column: 2 / -1; }
+}
+
+/* shared atoms */
+.bull { --c: var(--bull); } .bear { --c: var(--bear); } .neu { --c: var(--neu); }
+.stop { position: relative; z-index: 1; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface); border: 4px solid var(--rail); font: 700 14px/1 var(--font-sign); color: var(--ink); }
+.stop.first { background: var(--accent); border-color: var(--accent); color: #fff; }
+.code { display: inline-block; padding: 2px 8px 1px; border-radius: 5px; background: var(--code-bg); color: var(--code-fg); font: 700 15px/1.35 var(--font-sign); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.chip { display: inline-block; min-width: 3.4em; padding: 2px 9px; border-radius: 6px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); background: color-mix(in srgb, var(--c) calc(var(--t, 10) * 1%), var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--surface)); }
+.dir { display: inline-flex; gap: 5px; align-items: baseline; font-weight: 600; white-space: nowrap; }
+.dir .g { color: var(--c); font-size: 12px; }
+.chg { white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
+.chg.bull { color: var(--bull-text); } .chg.bear { color: var(--bear-text); } .chg.neu { color: var(--ink-2); }
+.pos { display: inline-block; padding: 2px 10px; border-radius: 6px; font-weight: 600; white-space: nowrap; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 12%, var(--surface)); color: var(--ink); }
+.pos.flat, .pos.neu { border-style: dashed; background: transparent; color: var(--ink-2); font-weight: 500; }
+.tag { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 4px; font-size: 12px; background: var(--warn-wash); border: 1px solid var(--warn); white-space: nowrap; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: -1px; }
+.srcleg { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-top: 10px; }
+
+/* leaderboard */
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.lb { min-width: 1060px; }
+.lb th { text-align: left; font: 700 13px/1.2 var(--font-sign); font-variation-settings: "wdth" 90; color: var(--ink-2); padding: 12px 12px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--surface); }
+.lb th.r, .lb td.r { text-align: right; }
+.lb td { padding: 12px; border-bottom: 1px solid var(--line); vertical-align: middle; font-variant-numeric: tabular-nums; }
+.lb tbody tr:last-child td { border-bottom: 0; }
+.lb tbody tr:hover td { background: var(--surface-2); }
+.lb td.rank { position: relative; width: 56px; padding: 0; text-align: center; border-bottom: 0; }
+.lb td.rank::before { content: ""; position: absolute; left: 50%; margin-left: -2px; width: 4px; top: 0; bottom: 0; background: var(--rail); }
+.lb tbody tr:first-child td.rank::before { top: 50%; }
+.lb tbody tr:last-child td.rank::before { bottom: 50%; }
+.lb th.rank { width: 56px; text-align: center; }
+.lb .tick { white-space: nowrap; }
+.lb .tick .nm { display: block; font-size: 13px; color: var(--ink-2); margin-top: 3px; }
+.lb .stack { display: grid; gap: 2px; }
+.lb .men { min-width: 170px; }
+.lb .men .top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.lb .mix { height: 8px; display: flex; gap: 2px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.lb .mix i { display: block; height: 100%; min-width: 0; background: var(--c); border-radius: 4px; }
+.lb .lv > span { display: block; white-space: nowrap; font-size: 13px; }
+.lb .lv em { font-style: normal; color: var(--ink-2); margin-left: 4px; font-size: 12px; }
+.lb .lv .none { color: var(--ink-3); }
+
+/* ticker cards */
+.jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.jump a { text-decoration: none; }
+.jump a:hover .code { outline: 3px solid var(--accent); outline-offset: 1px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 14px; font-size: 13px; color: var(--ink-2); }
+.key .l { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--c); vertical-align: middle; margin-right: 6px; }
+.key .d { display: inline-block; width: 9px; height: 9px; background: var(--accent); transform: rotate(45deg); margin: 0 7px 1px 3px; vertical-align: middle; }
+.card { margin-top: 18px; padding: 20px 20px 16px; scroll-margin-top: 90px; }
+.card-h { display: grid; gap: 12px 24px; grid-template-columns: 1fr; align-items: center; }
+@media (min-width: 860px) { .card-h { grid-template-columns: minmax(220px, 1.1fr) auto auto; } }
+.card .id { display: flex; gap: 12px; align-items: center; }
+.card .id h4 { font-size: 1.35rem; }
+.card .px { font: 700 1.6rem/1.1 var(--font-sign); font-variation-settings: "wdth" 88; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.card .px small { font: 500 13px var(--font-ui); color: var(--ink-2); }
+.card .ks { display: flex; gap: 14px 22px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.card .ks div { display: grid; gap: 3px; }
+.card .ks strong { color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+.card-body { display: grid; gap: 18px; margin-top: 14px; }
+@media (min-width: 960px) { .card-body { grid-template-columns: minmax(0, 1fr) 300px; } }
+.side { display: grid; gap: 14px; align-content: start; }
+.side h5 { font-size: 1rem; margin-bottom: 8px; }
+.posbox { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+.posbox .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.posbox dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.posbox dt { color: var(--ink-2); }
+.posbox dd { margin: 0; text-align: right; font-weight: 600; }
+.posbox .why { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+.levels { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+.lvl { display: grid; grid-template-columns: 2.1em 1fr auto; gap: 2px 8px; align-items: center; font-size: 13px; padding: 5px 0; }
+.lvl + .lvl { border-top: 1px solid var(--line); }
+.lvl .tg { font-family: var(--font-sign); font-weight: 700; }
+.lvl .px2 { font-variant-numeric: tabular-nums; }
+.lvl .px2 em { font-style: normal; color: var(--ink-2); margin-left: 6px; font-size: 12px; }
+.lvl .st { width: 54px; height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; }
+.lvl .st i { display: block; height: 100%; background: var(--c); border-radius: 3px; }
+.lvl .src { grid-column: 2 / -1; font-size: 12px; color: var(--ink-2); }
+.card-f { display: grid; gap: 18px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+@media (min-width: 860px) { .card-f { grid-template-columns: 1fr 1fr; } }
+.card-f h5 { font-size: 1rem; margin-bottom: 8px; }
+.item { padding: 8px 0; font-size: 14px; }
+.item + .item { border-top: 1px solid var(--line); }
+.item .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--ink-2); margin-top: 3px; }
+.item .meta .s { display: inline-flex; gap: 5px; align-items: center; }
+.item .meta .s::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.item .tx { overflow-wrap: anywhere; }
+.empty { color: var(--ink-3); font-size: 14px; padding: 8px 0; }
+
+/* coverage meters */
+.meters { display: grid; gap: 10px 28px; margin-top: 16px; padding: 14px 18px; }
+@media (min-width: 760px) { .meters { grid-template-columns: repeat(3, 1fr); } }
+.meter .lab { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 5px; }
+.meter .lab strong { font-variant-numeric: tabular-nums; }
+.meter .trk { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.meter .trk i { display: block; height: 100%; background: var(--c); border-radius: 4px; }
+.meter.zero .lab { color: var(--ink); }
+.meter .z { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+
+/* validation */
+.ex-block { margin-top: 28px; }
+.ex-block > h3 { font-size: 1.5rem; margin-bottom: 6px; }
+.verdict { max-width: 78ch; margin-bottom: 14px; }
+.mt { min-width: 780px; }
+.mt th { text-align: right; font: 700 13px/1.2 var(--font-sign); color: var(--ink-2); padding: 11px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mt th:first-child, .mt td:first-child { text-align: left; }
+.mt td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.mt tbody tr:last-child td { border-bottom: 0; }
+.mt tr.best td { background: var(--accent-wash); font-weight: 600; }
+.mt tr.base td { color: var(--ink-2); }
+.mt .badge { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 4px; font: 600 12px/1.6 var(--font-ui); border: 1px solid var(--accent); color: var(--accent); background: var(--surface); }
+.mt .badge.b { border-color: var(--line); color: var(--ink-2); }
+.mt .d.bull { color: var(--bull-text); } .mt .d.bear { color: var(--bear-text); }
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.tile { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.tile .k { font-size: 12.5px; color: var(--ink-2); }
+.tile .v { font: 700 1.5rem/1.2 var(--font-sign); font-variation-settings: "wdth" 88; margin-top: 2px; }
+.stat-line { margin-top: 10px; font-size: 14px; max-width: 78ch; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 4px; font-weight: 600; font-size: 13px; border: 1px solid var(--line); background: var(--surface-2); }
+.pill.good { border-color: var(--bull); color: var(--bull-text); }
+.live { min-width: 820px; }
+.live th { text-align: right; font: 700 13px/1.2 var(--font-sign); color: var(--ink-2); padding: 11px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.live th:nth-child(-n+3), .live td:nth-child(-n+3) { text-align: left; }
+.live td { padding: 8px 12px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.live tr.pending td { color: var(--ink-2); }
+.live .hit { font-weight: 600; }
+.live .hit.y { color: var(--bull-text); } .live .hit.n { color: var(--bear-text); }
+.acc { display: grid; gap: 18px; }
+@media (min-width: 900px) { .acc { grid-template-columns: 1fr 1fr; } }
+.accbox { padding: 16px 18px; }
+.accbox h4 { font-size: 1.15rem; margin-bottom: 10px; }
+.acc-row { display: grid; grid-template-columns: 9.5em 1fr 4em; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
+.acc-row .trk { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.acc-row .trk i { display: block; height: 100%; border-radius: 4px; background: var(--muted, var(--neu)); }
+.acc-row.best .trk i { background: var(--accent); }
+.acc-row .v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* method */
+.prose { max-width: 74ch; }
+.prose h3 { font-size: 1.2rem; margin: 26px 0 6px; }
+.prose p, .prose li { color: var(--ink); }
+.prose ul { padding-left: 1.2em; margin: 8px 0 0; }
+.prose li + li { margin-top: 6px; }
+.prose .warn-box { margin-top: 26px; padding: 14px 16px; border-left: 4px solid var(--warn); background: var(--warn-wash); border-radius: 0 8px 8px 0; }
+
+footer { border-top: 1px solid var(--line); background: var(--surface); padding: 20px 0 30px; color: var(--ink-2); font-size: 13px; }
+footer p { max-width: 90ch; }
+
+@media print {
+  .route, .skip { display: none; }
+  .panel[hidden] { display: block !important; }
+  body { background: #fff; }
+  .card, .surface, .tablewrap { break-inside: avoid; }
+}
+{% endraw %}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+
+{% macro score_chip(r) -%}
+<span class="chip {{ r.sent_cls }}" style="--t: {{ r.tint }}" title="Combined social and news score, &minus;1 to +1">{{ r.sent_txt }}</span>
+{%- endmacro %}
+{% macro dir_chip(r) -%}
+<span class="dir {{ r.dir_cls }}"><span class="g" aria-hidden="true">{{ r.dir_glyph }}</span>{{ r.direction }}</span>
+{%- endmacro %}
+{% macro pos_badge(r) -%}
+{%- if r.side == 'Flat' -%}<span class="pos neu">Flat</span>{%- else -%}<span class="pos {{ r.side_cls }}">{{ r.side }} {{ r.size_txt }}</span>{%- endif -%}
+{%- endmacro %}
+
+<header class="mast">
+  <div class="wrap mast-in">
+    <div>
+      <h1>{{ title }}</h1>
+      <p class="sub">Retail chatter and news for five Hong Kong and five Korean stocks, lined up with hourly price bars, a forecast for the next bar, and an honest check of how that forecast performed out of sample.</p>
+    </div>
+    {% if as_of %}
+    <dl class="asof">
+      <dt>Data as of</dt>
+      <dd class="t"><time datetime="{{ as_of.iso }}">{{ as_of.utc }} UTC</time></dd>
+      <dd>{{ as_of.hk }} in Hong Kong, {{ as_of.kr }} in Seoul</dd>
+    </dl>
+    {% endif %}
+  </div>
+  <div class="wrap cov" aria-label="Posts and headlines collected per source">
+    {% for ex in ['HK', 'KR'] %}
+    <div class="cov-row"><b>{{ ex }}</b>
+      {% for c in chips if c.ex == ex %}
+      <span class="chip-src{{ ' zero' if c.zero else '' }}" style="--c: var(--src-{{ c.key }})"><i></i>{{ c.label }} <strong>{{ c.n }}</strong> <span class="sm">{{ c.unit }}</span></span>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</header>
+
+{% if banners %}
+<div class="wrap banners" role="region" aria-label="Notices">
+  {% for b in banners %}
+  <div class="banner {{ b.level }}"><span class="ic" aria-hidden="true">{{ '!' if b.level == 'warn' else 'i' }}</span><p>{{ b.text }}</p></div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<nav class="route" aria-label="Report sections">
+  <div class="wrap">
+    <ol role="tablist">
+      <li><a role="tab" href="#overview" data-tab="overview"><span class="stop-dot"></span>Overview</a></li>
+      <li><a role="tab" href="#hk" data-tab="hk" title="Hong Kong"><span class="stop-dot"></span>HK</a></li>
+      <li><a role="tab" href="#kr" data-tab="kr" title="South Korea"><span class="stop-dot"></span>KR</a></li>
+      <li><a role="tab" href="#validation" data-tab="validation"><span class="stop-dot"></span>Validation</a></li>
+      <li><a role="tab" href="#method" data-tab="method"><span class="stop-dot"></span>Method</a></li>
+    </ol>
+  </div>
+</nav>
+
+<main id="main">
+
+{# ---------------------------------------------------------------- overview #}
+<section class="panel" id="overview" role="tabpanel" aria-label="Overview">
+  <div class="wrap">
+    <div class="ph">
+      <h2>Overview</h2>
+      <p>Who retail investors are talking about, whether they are bullish or bearish, and what the model expects from the next hourly bar.</p>
+    </div>
+    {% if not has_data %}
+    <p class="notice">The snapshot contains no tickers, so there is nothing to rank yet.</p>
+    {% else %}
+    <div class="reads">
+      {% for t in takeaways %}
+      <div class="read">
+        <h3>{{ t.title }}</h3>
+        {% for line in t.lines %}<p>{{ line }}</p>{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="boards">
+      {% for ex in ['HK', 'KR'] %}
+      {% set e = exchanges[ex] %}
+      <section class="board surface" aria-label="{{ e.label }} ranking">
+        <div class="board-h"><h3>{{ e.label }}</h3><a href="#{{ ex | lower }}">Open {{ ex }} detail</a></div>
+        <p class="sm">Ranked by posts in the last 10 days. Bar length shows posts, the gauge shows sentiment from bearish (left) to bullish (right).</p>
+        <ol class="mini">
+          {% for r in boards[ex] %}
+          <li>
+            <span class="stop-col"><span class="stop{{ ' first' if loop.first else '' }}">{{ r.rank }}</span></span>
+            <span class="nm-col"><span class="code">{{ r.symbol }}</span><span class="nm">{{ r.name }}</span></span>
+            <span class="men-col">
+              <span class="mcount"><strong>{{ r.mentions_txt }}</strong> posts</span>
+              <span class="mbar" role="img" aria-label="{{ r.mentions_txt }} posts"><i style="width: {{ '%.1f' | format(r.bar_pct) }}%; --c: var(--accent)"></i></span>
+            </span>
+            <span class="gauge-row {{ r.dir_cls }}">
+              <span class="gauge" role="img" aria-label="Sentiment {{ r.sent_txt }}">{% if r.gauge >= 0 %}<i style="left: 50%; width: {{ '%.1f' | format(r.gauge) }}%"></i>{% else %}<i style="right: 50%; width: {{ '%.1f' | format(-r.gauge) }}%"></i>{% endif %}</span>
+              <span class="v">{{ r.sent_txt }} {{ dir_chip(r) }}</span>
+            </span>
+          </li>
+          {% else %}
+          <li><span></span><span class="empty">No tickers for this exchange.</span></li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endfor %}
+    </div>
+
+    <div class="sec">
+      <h3>Next-bar forecast</h3>
+      <p class="lead">Predicted change from the last close to the next hourly close, with the model's probability of an up move. Differences between tickers are small; the validation tab shows how much of this is signal.</p>
+      <div class="body surface fig-card">
+        {% if forecast_fig %}{{ forecast_fig }}{% else %}<p class="notice">No predictions were available.</p>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{# ------------------------------------------------------------ exchanges #}
+{% for ex in ['HK', 'KR'] %}
+{% set e = exchanges[ex] %}
+<section class="panel" id="{{ ex | lower }}" role="tabpanel" aria-label="{{ e.label }}">
+  <div class="wrap">
+    <div class="ph">
+      <h2>{{ e.label }}</h2>
+      <p>{{ e.venue }}, prices in {{ e.currency }}, bars close in {{ e.tz }}. Tickers are ranked by social posts over the last 10 days from {{ e.source_names }}; ties go to the higher sentiment score.</p>
+    </div>
+
+    <div class="meters surface" aria-label="Source coverage">
+      {% for s in e.sources %}
+      <div class="meter{{ ' zero' if s.zero else '' }}" style="--c: var(--src-{{ s.key }})">
+        <div class="lab"><span><span class="swatch"></span>{{ s.label }}</span><strong>{{ s.n }} {{ 'headlines' if s.is_news else 'posts' }}</strong></div>
+        {% if not s.is_news %}<div class="trk" role="img" aria-label="{{ '%.0f' | format(s.pct) }}% of {{ e.total_posts }} posts"><i style="width: {{ '%.1f' | format(s.pct) }}%"></i></div>{% endif %}
+        {% if s.zero %}<p class="z">No data from this source.</p>{% elif not s.is_news %}<p class="z">{{ '%.0f' | format(s.pct) }}% of the exchange's social posts</p>{% else %}<p class="z">Headlines found for these five tickers</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="sec">
+      <h3>Leaderboard</h3>
+      <p class="lead">Sorted by posts, then sentiment. Sentiment is the combined social and news score from &minus;1 (bearish) to +1 (bullish).{% if e.low %} Tickers marked low coverage have too few posts for the score to be reliable: {{ e.low | join(', ') }}.{% endif %}</p>
+      <div class="body tablewrap">
+        <table class="lb" id="board-{{ ex }}">
+          <caption class="sr">{{ e.label }} tickers ranked by social mentions</caption>
+          <thead>
+            <tr>
+              <th class="rank" scope="col">Rank</th>
+              <th scope="col">Ticker</th>
+              <th class="r" scope="col">Price, 1 day</th>
+              <th scope="col">Posts and source split</th>
+              <th scope="col">Sentiment</th>
+              <th scope="col">Direction</th>
+              <th class="r" scope="col">Forecast, next bar</th>
+              <th class="r" scope="col" title="Probability the next bar closes higher">P(up)</th>
+              <th scope="col">Position</th>
+              <th scope="col" title="Nearest support and resistance">Support / resistance</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in e.rows %}
+            <tr class="lb-row" data-ex="{{ ex }}" data-symbol="{{ r.symbol }}" data-rank="{{ r.rank }}">
+              <td class="rank"><span class="stop{{ ' first' if loop.first else '' }}">{{ r.rank }}</span></td>
+              <td class="tick"><a href="#card-{{ ex }}-{{ r.symbol }}" style="text-decoration: none"><span class="code">{{ r.symbol }}</span></a><span class="nm">{{ r.name }}</span></td>
+              <td class="r"><div class="stack"><strong>{{ r.price_txt }}</strong><span class="chg {{ r.chg_cls }}">{{ r.chg_glyph }} {{ r.chg_txt }}</span></div></td>
+              <td class="men">
+                <div class="top"><strong>{{ r.mentions_txt }}</strong><span class="sm">{{ r.m24_txt }} in 24h</span></div>
+                <div class="mix" role="img" aria-label="{% for m in r.mix %}{{ m.label }} {{ m.n }}{{ ', ' if not loop.last }}{% endfor %}">
+                  {% for m in r.mix %}{% if m.n > 0 %}<i style="width: {{ '%.1f' | format(m.pct) }}%; --c: var(--src-{{ m.key }})" title="{{ m.label }}: {{ m.n }} posts"></i>{% endif %}{% endfor %}
+                </div>
+              </td>
+              <td>{{ score_chip(r) }}{% if r.low %}<br><span class="tag">low coverage</span>{% endif %}</td>
+              <td>{{ dir_chip(r) }}</td>
+              <td class="r"><div class="stack"><strong>{{ r.pred_price_txt }}</strong><span class="chg {{ r.pred_cls }}">{{ r.pred_txt }}</span></div></td>
+              <td class="r">{{ r.p_up_txt }}</td>
+              <td>{{ pos_badge(r) }}</td>
+              <td class="lv">
+                {% if r.s1 %}<span><span class="swatch" style="--c: var(--bull)"></span>{{ r.s1.price }}<em>{{ r.s1.dist }}</em></span>{% else %}<span class="none">no support</span>{% endif %}
+                {% if r.r1 %}<span><span class="swatch" style="--c: var(--bear)"></span>{{ r.r1.price }}<em>{{ r.r1.dist }}</em></span>{% else %}<span class="none">no resistance</span>{% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="10" class="empty" style="padding: 16px">No tickers for this exchange in the snapshot.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="srcleg">
+        {% for s in e.sources if not s.is_news %}<span><span class="swatch" style="--c: var(--src-{{ s.key }})"></span>{{ s.label }}</span>{% endfor %}
+        <span>Position size is a share of the book; the split bar shows where the posts came from.</span>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>Sentiment, buzz and daily mood</h3>
+      <div class="body cols2">
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Sentiment against buzz</h4>
+          <p class="cap">Higher means more posts, right means more bullish, bubble area is posts in the last 24 hours.</p>
+          {% if e.bubble %}{{ e.bubble }}{% else %}<p class="notice">No tickers to plot.</p>{% endif %}
+        </figure>
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Mean sentiment by day</h4>
+          <p class="cap">Posts are weighted by volume within a day. Blank cells mean no posts or headlines that day.</p>
+          {% if e.heat %}{{ e.heat }}{% else %}<p class="notice">Bar-level sentiment is not available, so the daily heatmap is left out.</p>{% endif %}
+        </figure>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>Ticker detail</h3>
+      <p class="lead">Hourly price for the last 10 trading days with support and resistance bands, social sentiment and post volume on the same time axis, and the forecast for the next bar.</p>
+      <nav class="jump" aria-label="Jump to a ticker">
+        {% for r in e.rows %}<a href="#card-{{ ex }}-{{ r.symbol }}" title="{{ r.name }}"><span class="code">{{ r.symbol }}</span></a>{% endfor %}
+      </nav>
+      <div class="key" aria-label="Chart key">
+        <span><span class="l" style="--c: var(--accent)"></span>Close</span>
+        <span><span class="d"></span>Forecast for the next bar, shaded cone is the model's typical error</span>
+        <span><span class="swatch" style="--c: var(--bull)"></span>Support</span>
+        <span><span class="swatch" style="--c: var(--bear)"></span>Resistance</span>
+        <span>Thicker, darker bands are stronger levels</span>
+      </div>
+
+      {% for c in e.cards %}
+      {% set r = c.row %}
+      <article class="card surface" id="card-{{ ex }}-{{ r.symbol }}">
+        <header class="card-h">
+          <div class="id">
+            <span class="code">{{ r.symbol }}</span>
+            <div><h4>{{ r.name }}</h4><p class="sm">Rank {{ r.rank }} of {{ e.rows | length }} by posts</p></div>
+          </div>
+          <div class="px"><span>{{ r.price_txt }} <small>{{ r.currency }}</small></span><span class="chg {{ r.chg_cls }}">{{ r.chg_glyph }} {{ r.chg_txt }}</span></div>
+          <div class="ks">
+            <div><span>Direction</span>{{ dir_chip(r) }}</div>
+            <div><span>Sentiment</span><span>{{ score_chip(r) }}</span></div>
+            <div><span>Posts, 10 days</span><strong>{{ r.mentions_txt }}</strong></div>
+            <div><span>Forecast, next bar</span><strong>{{ r.pred_price_txt }} <span class="chg {{ r.pred_cls }}">{{ r.pred_txt }}</span></strong></div>
+          </div>
+        </header>
+
+        <div class="card-body">
+          <div>
+            {% if c.fig %}{{ c.fig }}{% else %}<p class="notice">No hourly price bars are available for this ticker.</p>{% endif %}
+          </div>
+          <aside class="side">
+            <section class="posbox" aria-label="Suggested position">
+              <div class="head"><h5>Suggested position</h5>{{ pos_badge(r) }}</div>
+              {% if r.side != 'Flat' %}
+              <dl>
+                <dt>Entry</dt><dd>{{ r.entry }}</dd>
+                <dt>Stop</dt><dd>{{ r.stop }}</dd>
+                <dt>Target</dt><dd>{{ r.target }}</dd>
+                <dt>Reward to risk</dt><dd>{{ r.rr }}</dd>
+              </dl>
+              {% endif %}
+              {% if r.rationale %}<p class="why">{{ r.rationale }}</p>{% endif %}
+            </section>
+            <section class="levels" aria-label="Support and resistance levels">
+              <h5>Support and resistance</h5>
+              {% for lv in c.resistances | reverse %}
+              <div class="lvl bear"><span class="tg">{{ lv.tag }}</span><span class="px2">{{ lv.price }}<em>{{ lv.dist }}</em></span><span class="st" title="Strength {{ lv.strength }}%"><i style="width: {{ lv.strength }}%"></i></span><span class="src">{{ lv.sources }}</span></div>
+              {% endfor %}
+              <div class="lvl neu"><span class="tg">Last</span><span class="px2"><strong>{{ r.price_txt }}</strong></span><span></span></div>
+              {% for lv in c.supports %}
+              <div class="lvl bull"><span class="tg">{{ lv.tag }}</span><span class="px2">{{ lv.price }}<em>{{ lv.dist }}</em></span><span class="st" title="Strength {{ lv.strength }}%"><i style="width: {{ lv.strength }}%"></i></span><span class="src">{{ lv.sources }}</span></div>
+              {% endfor %}
+              {% if not c.supports and not c.resistances %}<p class="empty">No levels were found.</p>{% endif %}
+              {% if c.err %}<p class="sm" style="margin-top: 8px">Typical forecast error for this ticker: {{ c.err }} {{ r.currency }} (out-of-sample mean absolute error).</p>{% endif %}
+            </section>
+          </aside>
+        </div>
+
+        <div class="card-f">
+          <section aria-label="Top posts">
+            <h5>Top posts</h5>
+            {% for p in c.posts %}
+            <div class="item">
+              <div class="tx">{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ p.text }}</a>{% else %}{{ p.text }}{% endif %}</div>
+              <div class="meta"><span>{{ p.source }}</span>{% if p.ago %}<span>{{ p.ago }}</span>{% endif %}{% if p.likes %}<span>{{ p.likes }} likes</span>{% endif %}{% if p.views %}<span>{{ p.views }} views</span>{% endif %}<span class="s {{ p.sent_cls }}">Sentiment {{ p.sent }}</span></div>
+            </div>
+            {% else %}
+            <p class="empty">No posts for this ticker in the window.</p>
+            {% endfor %}
+          </section>
+          <section aria-label="Top headlines">
+            <h5>Headlines</h5>
+            {% for n in c.news %}
+            <div class="item">
+              <div class="tx">{% if n.url %}<a href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</div>
+              <div class="meta">{% if n.domain %}<span>{{ n.domain }}</span>{% endif %}{% if n.ago %}<span>{{ n.ago }}</span>{% endif %}<span class="s {{ n.sent_cls }}">Sentiment {{ n.sent }}</span></div>
+            </div>
+            {% else %}
+            <p class="empty">No headlines for this ticker.</p>
+            {% endfor %}
+          </section>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endfor %}
+
+{# ------------------------------------------------------------ validation #}
+<section class="panel" id="validation" role="tabpanel" aria-label="Model validation">
+  <div class="wrap">
+    <div class="ph">
+      <h2>Model validation</h2>
+      <p>Every forecast on this page is for the next hourly bar and was made without seeing it: models are trained on an expanding window, with one bar of embargo between training and test, and the last trading day is held out and used once. Errors are in price units, so compare models within an exchange, not across.</p>
+    </div>
+
+    {% for ex in ['HK', 'KR'] %}
+    {% set v = validation[ex] %}
+    <div class="ex-block">
+      <h3>{{ v.label }}</h3>
+      {% if not v.has_metrics %}
+      <p class="notice">No model metrics were written for {{ v.label }} in this run.</p>
+      {% else %}
+      {% if v.verdict %}<p class="verdict">{{ v.verdict }}</p>{% endif %}
+
+      {% if v.table %}
+      <div class="tablewrap">
+        <table class="mt">
+          <caption class="sr">{{ v.label }} walk-forward metrics by model</caption>
+          <thead><tr><th scope="col">Model</th><th scope="col">MAE</th><th scope="col">RMSE</th><th scope="col">MAPE %</th><th scope="col">Hit rate</th><th scope="col" title="Binomial p-value against a coin flip">Hit p</th><th scope="col" title="Spearman rank correlation of predicted and actual change">IC</th><th scope="col">n</th><th scope="col" title="Change in MAE against the random walk, negative is better">MAE vs random walk</th></tr></thead>
+          <tbody>
+            {% for m in v.table.rows %}
+            <tr class="{{ 'best' if m.best else '' }} {{ 'base' if m.base else '' }}">
+              <td>{{ m.label }}{% if m.best %}<span class="badge">best</span>{% endif %}{% if m.base %}<span class="badge b">baseline</span>{% endif %}</td>
+              <td>{{ m.mae }}</td><td>{{ m.rmse }}</td><td>{{ m.mape }}</td><td>{{ m.hit }}</td><td>{{ m.hit_p }}</td><td>{{ m.ic }}</td><td>{{ m.n }}</td>
+              <td class="d {{ m.delta_cls }}">{{ m.delta }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      <div class="cols2" style="margin-top: 18px">
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Ablation: which inputs help</h4>
+          <p class="cap">The same model refit with fewer input groups. The highlighted dot is the best in each panel.</p>
+          {% if v.ablation_fig %}{{ v.ablation_fig }}{% else %}<p class="notice">No ablation results for this exchange.</p>{% endif %}
+          {% if v.ablation_rows %}
+          <div class="tablewrap" style="margin-top: 8px; border: 0">
+            <table class="mt" style="min-width: 0">
+              <thead><tr><th scope="col">Inputs</th><th scope="col">MAE</th><th scope="col">RMSE</th><th scope="col">Hit rate</th></tr></thead>
+              <tbody>{% for a in v.ablation_rows %}<tr><td>{{ a.features }}</td><td>{{ a.mae }}</td><td>{{ a.rmse }}</td><td>{{ a.hit }}</td></tr>{% endfor %}</tbody>
+            </table>
+          </div>
+          {% endif %}
+        </figure>
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Hit rate by ticker</h4>
+          <p class="cap">Share of next-bar moves called in the right direction by the best model. The line at 50% is a coin flip.</p>
+          {% if v.hit %}{{ v.hit }}{% else %}<p class="notice">Per-ticker hit rates need out-of-sample predictions, which are missing here.</p>{% endif %}
+        </figure>
+      </div>
+
+      <div class="cols2" style="margin-top: 18px">
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Predicted against actual change</h4>
+          <p class="cap">One dot per out-of-sample bar for the best model. Dots in the top-right and bottom-left quadrants are direction hits. The line is the least-squares fit of actual on predicted change: flat means no skill, a slope of 1 would be a perfect forecast.</p>
+          {% if v.scatter %}{{ v.scatter }}{% else %}<p class="notice">Not enough out-of-sample predictions to draw this chart.</p>{% endif %}
+          {% if v.oos_stats %}<p class="sm" style="margin-top: 6px">{{ v.oos_stats }}</p>{% endif %}
+        </figure>
+        <figure class="surface fig-card" style="margin: 0">
+          <h4>Permutation test</h4>
+          <p class="cap">The model refit 200 times on shuffled sentiment. The blue line is the real result; grey bars are what noise achieves.</p>
+          {% if v.perm_fig %}{{ v.perm_fig }}{% else %}<p class="notice">No permutation test result for this exchange.</p>{% endif %}
+          {% if v.perm %}<p class="stat-line">Metric: {{ v.perm.metric }}. Real value {{ v.perm.real }}, permutation p = <strong>{{ v.perm.p }}</strong> across {{ v.perm.n }} shuffles.</p>{% endif %}
+        </figure>
+      </div>
+
+      <figure class="surface fig-card" style="margin: 18px 0 0">
+        <h4>Predicted and actual price over time</h4>
+        <p class="cap">Best model, next-bar forecasts against the realised close, one row per ticker. The shaded block is the hold-out day.</p>
+        {% if v.series %}{{ v.series }}{% else %}<p class="notice">Out-of-sample predictions are not available.</p>{% endif %}
+      </figure>
+
+      <div class="cols2" style="margin-top: 18px">
+        <div class="surface fig-card">
+          <h4>Diebold-Mariano test against the random walk</h4>
+          {% if v.dm %}
+          <p class="stat-line">{{ v.dm.model }} against {{ v.dm.vs }}: statistic <strong>{{ v.dm.stat }}</strong>, p = <strong>{{ v.dm.p }}</strong>. {{ v.dm.text }}</p>
+          {% else %}<p class="notice" style="margin-top: 8px">The test result is not available for this exchange.</p>{% endif %}
+        </div>
+        <div class="surface fig-card">
+          <h4>Hold-out day, scored once</h4>
+          {% if v.holdout %}
+          <p class="cap">{{ v.holdout.model }} on the last trading day, which no model saw during training or tuning.</p>
+          <div class="tiles">
+            <div class="tile"><div class="k">MAE</div><div class="v">{{ v.holdout.mae }}</div></div>
+            <div class="tile"><div class="k">RMSE</div><div class="v">{{ v.holdout.rmse }}</div></div>
+            <div class="tile"><div class="k">Hit rate</div><div class="v">{{ v.holdout.hit }}</div></div>
+            <div class="tile"><div class="k">Bars</div><div class="v">{{ v.holdout.n }}</div></div>
+          </div>
+          {% else %}<p class="notice" style="margin-top: 8px">No hold-out result for this exchange.</p>{% endif %}
+          {% if v.daily %}
+          <p class="stat-line">Next-day close, secondary check: MAE {{ v.daily.mae }}, RMSE {{ v.daily.rmse }}, hit rate {{ v.daily.hit }} over {{ v.daily.n }} days.</p>
+          {% else %}<p class="stat-line sm">Next-day close check: not available for this exchange.</p>{% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    <div class="sec">
+      <h3>Live next-bar scorecard</h3>
+      <p class="lead">Forecasts logged before the bar they predict, then scored once that bar has closed. This is the cleanest test, because nothing about it can be fitted after the fact.</p>
+      <div class="body">
+        {% if live.has %}
+        <div class="tiles" style="margin-bottom: 12px">
+          <div class="tile"><div class="k">Forecasts logged</div><div class="v">{{ live.n }}</div></div>
+          <div class="tile"><div class="k">Scored</div><div class="v">{{ live.n_scored }}</div></div>
+          <div class="tile"><div class="k">Waiting for the bar</div><div class="v">{{ live.n_pending }}</div></div>
+          <div class="tile"><div class="k">Direction hit rate</div><div class="v">{{ live.hit_rate }}</div></div>
+          <div class="tile"><div class="k">Mean absolute error</div><div class="v">{{ live.mape }}</div></div>
+        </div>
+        <div class="tablewrap">
+          <table class="live">
+            <caption class="sr">Live forecasts against outcomes</caption>
+            <thead><tr><th scope="col">Exchange</th><th scope="col">Ticker</th><th scope="col">Target bar (UTC)</th><th scope="col">Last close</th><th scope="col">Forecast</th><th scope="col">Change</th><th scope="col">Actual</th><th scope="col">Abs. error</th><th scope="col">Direction</th></tr></thead>
+            <tbody>
+              {% for r in live.rows %}
+              <tr class="{{ 'pending' if r.hit == 'pending' else '' }}">
+                <td>{{ r.ex }}</td><td>{{ r.symbol }}</td><td>{{ r.target }}</td><td>{{ r.last }}</td><td>{{ r.pred }}</td><td>{{ r.ret }}</td><td>{{ r.actual }}</td><td>{{ r.err }}</td>
+                <td class="hit {{ 'y' if r.hit == 'hit' else ('n' if r.hit == 'miss' else '') }}">{% if r.hit == 'hit' %}&#10003; hit{% elif r.hit == 'miss' %}&#10005; miss{% else %}pending{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if live.n > live.shown %}<p class="sm" style="margin-top: 8px">Showing the latest {{ live.shown }} of {{ live.n }} forecasts.</p>{% endif %}
+        {% else %}
+        <p class="notice">No live forecasts have been recorded yet. Each pipeline run logs its next-bar forecast, and the scorecard fills in once those bars close.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>Sentiment accuracy check</h3>
+      <p class="lead">Hand-labelled posts compared with each scorer, so the sentiment feeding the forecast has a measured error of its own.</p>
+      <div class="body acc">
+        {% for s in sent_check %}
+        <div class="surface accbox">
+          <h4>{{ s.label }}</h4>
+          {% if s.has %}
+          <p class="sm" style="margin-bottom: 8px">{{ s.n }} posts labelled by hand.</p>
+          {% for b in s.bars %}
+          <div class="acc-row{{ ' best' if b.best else '' }}"><span>{{ b.label }}</span><span class="trk" role="img" aria-label="{{ b.label }} accuracy {{ b.txt }}"><i style="width: {{ '%.1f' | format(b.pct) }}%"></i></span><span class="v">{{ b.txt }}</span></div>
+          {% endfor %}
+          {% else %}<p class="notice">No hand-labelled accuracy check was recorded for this exchange.</p>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ---------------------------------------------------------------- method #}
+<section class="panel" id="method" role="tabpanel" aria-label="Method and limitations">
+  <div class="wrap">
+    <div class="ph">
+      <h2>Method and limitations</h2>
+      <p>What goes into the numbers, how they are lined up in time, and where they should not be trusted.</p>
+    </div>
+    <div class="prose">
+      <h3>Sources</h3>
+      <p>Hong Kong posts come from LIHKG and Telegram. Korean posts come from the Naver Finance discussion boards and Daum Finance. Both are collected for the last 10 days. News headlines for each ticker are fetched with Exa. Posts are matched to tickers by name, alias and code, with ambiguous short aliases required to appear next to a finance word.</p>
+
+      <h3>Time alignment</h3>
+      <p>All timestamps are converted to UTC. A post or headline belongs to the first hourly bar that closes after it was written, so chatter made at lunch, after the close or at the weekend rolls forward into the next session and is never attached to a bar whose close was already known.</p>
+
+      <h3>Sentiment</h3>
+      <p>Each text is scored from &minus;1 to +1 by a finance language model for its language together with a slang lexicon, then combined as an ensemble. Posts are weighted by engagement (likes, reposts and views). Follower counts exist only for Telegram channels, so the Naver, Daum and LIHKG weights use engagement alone. The headline score blends social and news sentiment, and a ticker with very few posts is labelled low coverage instead of being shown as neutral.</p>
+
+      <h3>Forecast and validation</h3>
+      <p>The target is the close of the next 60-minute bar. Models are fitted on an expanding window and tested one bar at a time (walk-forward), with a one-bar embargo between training and test so that overlapping information cannot leak. Hyperparameters are tuned inside the training folds only. The last trading day is a hold-out that is touched once. Baselines are a random walk and a momentum rule, and an ablation shows how much the social and news inputs add. A Diebold-Mariano test and a permutation test with shuffled sentiment say whether the gain over the random walk could be chance.</p>
+
+      <h3>Positions and levels</h3>
+      <p>The suggested position combines the sentiment direction with the forecast probability, sized by confidence and stopped at the nearest level. Support and resistance come from several sources: pivots, swing highs and lows, volume clusters, round numbers, price levels the crowd mentions, and an ATR band. Stronger levels are drawn thicker and more opaque.</p>
+
+      <h3>Limitations</h3>
+      <ul>
+        <li>The social window is 10 days and the price history about 60 days. That is a short sample, so hit rates near 50% and small error gains are within noise unless the tests say otherwise.</li>
+        <li>Five stocks per exchange is not a market. Rankings describe these tickers only.</li>
+        <li>Retail boards are noisy, slang-heavy and open to promotion and spam. Filters remove obvious duplicates but cannot remove all of it.</li>
+        <li>Sentiment accuracy was measured on a small hand-labelled set, shown on the validation tab.</li>
+        <li>Prices are hourly bars; fills, spreads, fees and slippage are not modelled.</li>
+        <li>Colours follow the usual trading-screen convention (green for bullish and support, red for bearish and resistance). Local markets often use the opposite convention for price moves, so every colour is paired with an arrow or a word.</li>
+      </ul>
+
+      <div class="warn-box"><strong>This report is not investment advice.</strong> It describes a research pipeline and its measured performance on a short sample. Do not trade on it.</div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>{{ title }}.{% if as_of %} Data as of {{ as_of.utc }} UTC.{% endif %} Research output, not investment advice. The file is self-contained and works offline.</p>
+  </div>
+</footer>
+
+<noscript><div class="wrap"><p class="notice" style="margin: 16px 0">Charts need JavaScript. The tables and figures in text on every tab still work.</p></div></noscript>
+
+<script type="application/json" id="fig-data">{{ figs_json }}</script>
+<script>{{ plotly_js }}</script>
+<script>
+{% raw %}
+(function () {
+  "use strict";
+  var FIGS = {};
+  try { FIGS = JSON.parse(document.getElementById("fig-data").textContent); } catch (e) { FIGS = {}; }
+  var panels = Array.prototype.slice.call(document.querySelectorAll(".panel"));
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".route a[data-tab]"));
+  var nav = document.querySelector(".route");
+  var drawn = {};
+  var dark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function palette() {
+    return { ink: css("--ink"), ink2: css("--ink-2"), grid: css("--grid"), axis: css("--axis"), surface: css("--surface"), mid: css("--heat-mid"), bull: "#0e8f6a", bear: "#e0482a" };
+  }
+
+  // Charts are drawn with light-theme colours; this swaps only the chrome to match the page theme.
+  function retheme(gd) {
+    if (!window.Plotly || !gd || !gd.layout) { return; }
+    var T = palette(), up = {};
+    up["font.color"] = T.ink2;
+    up["hoverlabel.bgcolor"] = T.surface;
+    up["hoverlabel.bordercolor"] = T.axis;
+    up["hoverlabel.font.color"] = T.ink;
+    Object.keys(gd.layout).forEach(function (k) {
+      if (/^[xy]axis\d*$/.test(k)) {
+        up[k + ".gridcolor"] = T.grid; up[k + ".linecolor"] = T.axis; up[k + ".tickcolor"] = T.axis; up[k + ".zerolinecolor"] = T.axis;
+      }
+    });
+    (gd.layout.shapes || []).forEach(function (s, i) { if (s.name === "ref") { up["shapes[" + i + "].line.color"] = T.axis; } });
+    Plotly.relayout(gd, up);
+    (gd.data || []).forEach(function (tr, i) {
+      var role = tr.meta && tr.meta.role;
+      if (role === "ring") { Plotly.restyle(gd, { "marker.line.color": T.surface }, [i]); }
+      else if (role === "heat") { Plotly.restyle(gd, { colorscale: [[[0, T.bear], [0.5, T.mid], [1, T.bull]]] }, [i]); }
+      else if (role === "ink") { Plotly.restyle(gd, { "line.color": T.ink2 }, [i]); }
+    });
+  }
+
+  function drawIn(panel) {
+    if (!panel || !window.Plotly) { return; }
+    Array.prototype.forEach.call(panel.querySelectorAll(".plot[data-fig]"), function (el) {
+      var id = el.getAttribute("data-fig"), f = FIGS[id];
+      if (!f) { return; }
+      if (drawn[id]) { Plotly.Plots.resize(el); return; }
+      drawn[id] = true;
+      Plotly.newPlot(el, f.data, f.layout, f.config).then(retheme);
+    });
+  }
+
+  function showTab(id) {
+    if (!document.getElementById(id) || !document.getElementById(id).classList.contains("panel")) { id = "overview"; }
+    panels.forEach(function (p) { p.hidden = (p.id !== id); });
+    tabs.forEach(function (a) {
+      var on = a.getAttribute("data-tab") === id;
+      a.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
+    });
+    drawIn(document.getElementById(id));
+  }
+
+  function route(hash, fromClick) {
+    var id = (hash || "").replace(/^#/, "") || "overview";
+    var el = document.getElementById(id);
+    var panel = el ? (el.classList.contains("panel") ? el : el.closest(".panel")) : null;
+    showTab(panel ? panel.id : "overview");
+    if (el && !el.classList.contains("panel")) {
+      requestAnimationFrame(function () { el.scrollIntoView(); });
+    } else if (fromClick && nav && window.scrollY > nav.offsetTop) {
+      window.scrollTo(0, nav.offsetTop);
+    }
+  }
+
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href^="#"]');
+    if (!a || a.getAttribute("href").length < 2) { return; }
+    var id = a.getAttribute("href").slice(1);
+    if (!document.getElementById(id)) { return; }
+    ev.preventDefault();
+    if (history.replaceState) { history.replaceState(null, "", "#" + id); }
+    route(id, true);
+  });
+  window.addEventListener("hashchange", function () { route(location.hash, false); });
+  window.addEventListener("beforeprint", function () { panels.forEach(function (p) { p.hidden = false; drawIn(p); }); });
+  window.addEventListener("afterprint", function () { route(location.hash, false); });
+  if (dark && dark.addEventListener) {
+    dark.addEventListener("change", function () {
+      Array.prototype.forEach.call(document.querySelectorAll(".plot.js-plotly-plot"), retheme);
+    });
+  }
+
+  if (!window.Plotly) {
+    Array.prototype.forEach.call(document.querySelectorAll(".plot"), function (el) { el.textContent = "The chart library did not load."; });
+  }
+  route(location.hash, false);
+})();
+{% endraw %}
+</script>
+</body>
+</html>

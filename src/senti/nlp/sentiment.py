@@ -1,0 +1,103 @@
+"""Sentiment ensemble: transformer model + retail-slang lexicon.
+
+Social posts (Chinese/Cantonese/Korean) use a multilingual sentiment model; English
+news uses a finance model. Every text gets ``sent_model = P(pos) - P(neg)`` and the
+lexicon score; the final ``sent`` blends them (lexicon only where the model is off).
+"""
+from __future__ import annotations
+
+import logging
+import os
+
+import numpy as np
+import pandas as pd
+
+from senti.nlp.lexicon import lexicon_score, load_lexicons
+
+log = logging.getLogger(__name__)
+_CACHE: dict = {}
+
+
+def _load(model_name: str):
+    if model_name not in _CACHE:
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        torch.set_num_threads(max(1, (os.cpu_count() or 2)))
+        tok = AutoTokenizer.from_pretrained(model_name)
+        mdl = AutoModelForSequenceClassification.from_pretrained(model_name).eval()
+        labels = {i: str(l).lower() for i, l in mdl.config.id2label.items()}
+        pos = next((i for i, l in labels.items() if "pos" in l), 2)
+        neg = next((i for i, l in labels.items() if "neg" in l), 0)
+        _CACHE[model_name] = (tok, mdl, pos, neg)
+    return _CACHE[model_name]
+
+
+def model_scores(texts: list[str], model_name: str, batch_size: int = 64, max_len: int = 96) -> tuple[np.ndarray, np.ndarray]:
+    """Return (P(pos) - P(neg), max class probability) for each text. Identical texts are scored once."""
+    import torch
+
+    if not texts:
+        return np.array([]), np.array([])
+    tok, mdl, pos, neg = _load(model_name)
+    # unique texts, shortest first, so each batch pads to a similar length
+    uniq = sorted(dict.fromkeys(texts), key=len)
+    out: dict[str, tuple[float, float]] = {}
+    with torch.inference_mode():
+        for i in range(0, len(uniq), batch_size):
+            batch = uniq[i:i + batch_size]
+            enc = tok(batch, padding=True, truncation=True, max_length=max_len, return_tensors="pt")
+            probs = torch.softmax(mdl(**enc).logits, dim=-1).numpy()
+            for t, p in zip(batch, probs):
+                out[t] = (float(p[pos] - p[neg]), float(p.max()))
+            if (i // batch_size) % 20 == 0:
+                log.info("%s: scored %d/%d", model_name, min(i + batch_size, len(uniq)), len(uniq))
+    s = np.array([out[t][0] for t in texts])
+    c = np.array([out[t][1] for t in texts])
+    return s, c
+
+
+def blend(model: np.ndarray, lex: np.ndarray, hits: np.ndarray, w: float) -> np.ndarray:
+    """Weighted blend where the lexicon found something, otherwise the model alone."""
+    model = np.nan_to_num(model, nan=0.0)
+    out = np.where(hits > 0, w * model + (1 - w) * lex, model)
+    return np.clip(out, -1, 1)
+
+
+def score_frame(df: pd.DataFrame, text_col: str, lang_col: str, model_name: str | None, w: float, max_chars: int = 400, batch_size: int = 32) -> pd.DataFrame:
+    df = df.copy()
+    lex = load_lexicons()
+    lex_res = [lexicon_score(t, l, lex) for t, l in zip(df[text_col], df[lang_col])]
+    df["sent_lexicon"] = [r[0] for r in lex_res]
+    df["lex_hits"] = [r[1] for r in lex_res]
+    if model_name:
+        s, c = model_scores([t[:max_chars] for t in df[text_col]], model_name, batch_size=batch_size)
+        df["sent_model"], df["model_conf"] = s, c
+        df["sent"] = blend(df["sent_model"].to_numpy(), df["sent_lexicon"].to_numpy(), df["lex_hits"].to_numpy(), w)
+    else:
+        df["sent_model"], df["model_conf"] = np.nan, np.nan
+        df["sent"] = df["sent_lexicon"]
+    df["sent_conf"] = np.clip(np.abs(df["sent"]) * 0.5 + np.nan_to_num(df["model_conf"], nan=0.5) * 0.5, 0, 1)
+    return df
+
+
+def score_posts(posts: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.DataFrame:
+    return score_frame(
+        posts, "text_clean", "lang", cfg["social_model"] if use_model else None,
+        float(cfg["model_weight"]), int(cfg.get("max_chars", 400)), int(cfg.get("batch_size", 32)),
+    )
+
+
+def score_news(news: pd.DataFrame, cfg: dict, use_model: bool = True) -> pd.DataFrame:
+    """English items go through the finance model, native-language ones through the social model."""
+    if news.empty:
+        return news.assign(sent=pd.Series(dtype=float))
+    news = news.copy()
+    news["text_for_sent"] = (news["title"].fillna("") + ". " + news["text"].fillna("").str[:300]).str.strip()
+    parts = []
+    for lang, grp in news.groupby("lang"):
+        model = None
+        if use_model:
+            model = cfg["news_model"] if lang == "en" else cfg["social_model"]
+        parts.append(score_frame(grp, "text_for_sent", "lang", model, float(cfg["model_weight"])))
+    return pd.concat(parts).sort_index()

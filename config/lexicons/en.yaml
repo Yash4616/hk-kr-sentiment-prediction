@@ -1,0 +1,96 @@
+# English finance terms. Weights are 0.5-2.0. A trailing s/es/ed/d/ing is accepted automatically.
+# Matching is longest-first and on word boundaries.
+positive:
+  "beat expectations": 1.5
+  "beat estimates": 1.5
+  "tops estimates": 1.5
+  "beat": 1.0
+  "surge": 1.5
+  "surging": 1.5
+  "soar": 1.5
+  "soaring": 1.5
+  "jump": 1.0
+  "rally": 1.2
+  "rallies": 1.2
+  "rallied": 1.2
+  "rebound": 1.0
+  "upgrade": 1.2
+  "outperform": 1.2
+  "overweight": 0.8
+  "buy rating": 1.2
+  "strong buy": 1.5
+  "record high": 1.5
+  "all-time high": 1.5
+  "record profit": 1.5
+  "record revenue": 1.5
+  "bullish": 1.2
+  "bull run": 1.2
+  "breakout": 1.2
+  "upside": 0.8
+  "boost": 0.8
+  "gain": 0.8
+  "climb": 1.0
+  "rise": 0.8
+  "rose": 0.8
+  "profit": 0.6
+  "growth": 0.6
+  "buyback": 1.0
+  "dividend hike": 1.0
+  "raises guidance": 1.5
+  "price target raised": 1.5
+  "approval": 0.8
+  "optimistic": 0.8
+  "to the moon": 1.5
+  "moon": 1.0
+  "rocket": 1.2
+negative:
+  "miss expectations": 1.5
+  "miss estimates": 1.5
+  "miss": 1.0
+  "plunge": 1.8
+  "plummet": 1.8
+  "slump": 1.5
+  "downgrade": 1.2
+  "underperform": 1.2
+  "underweight": 0.8
+  "sell rating": 1.2
+  "probe": 1.0
+  "investigation": 1.0
+  "lawsuit": 1.2
+  "bearish": 1.2
+  "tumble": 1.5
+  "warning": 1.0
+  "profit warning": 1.5
+  "loss": 1.0
+  "losses": 1.0
+  "drop": 1.0
+  "dropped": 1.0
+  "fell": 1.0
+  "fall": 1.0
+  "decline": 1.0
+  "sell-off": 1.5
+  "selloff": 1.5
+  "crash": 1.8
+  "collapse": 1.8
+  "tank": 1.5
+  "sink": 1.0
+  "slide": 1.0
+  "slid": 1.0
+  "sank": 1.0
+  "cuts guidance": 1.5
+  "price target cut": 1.5
+  "recall": 1.0
+  "fined": 1.2
+  "fraud": 1.8
+  "ban": 1.0
+  "sanction": 1.2
+  "layoffs": 1.0
+  "bankruptcy": 2.0
+  "delisting": 2.0
+  "weak": 0.8
+  "disappointing": 1.2
+  "short seller": 1.2
+  "bubble": 1.0
+  "bag holder": 1.2
+  "rug pull": 1.8
+  "dump": 1.2

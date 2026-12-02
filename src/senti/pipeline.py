@@ -1,0 +1,268 @@
+"""Pipeline stages. Each stage reads/writes files under data/ so it can be re-run on its own."""
+from __future__ import annotations
+
+import json
+import logging
+
+import numpy as np
+import pandas as pd
+
+from senti.config import INTERIM, PROCESSED, REPORTS, Settings
+from senti.features.aggregate import build_bar_features, engagement_weight
+from senti.features.levels import compute_levels
+from senti.features.technical import add_technicals, daily_atr
+from senti.ingest import apify_runner, normalize
+from senti.ingest.news_exa import fetch_all_news
+from senti.ingest.prices import fetch_bars
+from senti.model import train as tr
+from senti.nlp.prepare import prepare_posts
+from senti.nlp.sentiment import score_news, score_posts
+from senti.nlp.textprices import extract_price_mentions
+from senti.signals.position import suggest_position
+
+log = logging.getLogger(__name__)
+for d in (INTERIM, PROCESSED, REPORTS):
+    d.mkdir(parents=True, exist_ok=True)
+
+LIVE_FILE = PROCESSED / "live_predictions.csv"
+
+
+def _as_of_path() -> pd.Timestamp:
+    p = INTERIM / "as_of.txt"
+    return pd.Timestamp(p.read_text().strip()) if p.exists() else pd.Timestamp.now(tz="UTC")
+
+
+# ---------------------------------------------------------------- ingest
+def scrape(settings: Settings, as_of: pd.Timestamp, sources: list[str] | None = None) -> str:
+    run_id = as_of.strftime("%Y%m%dT%H%MZ")
+    apify_runner.run_jobs(settings, apify_runner.build_jobs(settings, as_of, sources), run_id)
+    (INTERIM / "as_of.txt").write_text(as_of.isoformat())
+    return run_id
+
+
+def ingest(settings: Settings, as_of: pd.Timestamp | None = None, fetch_news: bool = True) -> None:
+    as_of = as_of or _as_of_path()
+    (INTERIM / "as_of.txt").write_text(as_of.isoformat())
+    start, end = apify_runner.window(settings, as_of)
+    srcs = [s for ex in settings.exchanges.values() for s in ex.sources]
+    raw = {s: apify_runner.load_raw(s) for s in srcs}
+    posts = normalize.normalize_all(raw)
+    posts = posts[(posts["ts_utc"] >= start) & (posts["ts_utc"] <= end)]
+    posts.to_parquet(INTERIM / "posts.parquet")
+    log.info("posts: %s", posts.groupby("source").size().to_dict())
+    if fetch_news:
+        news = fetch_all_news(settings, start, end, n=int(settings.raw["news"]["results_per_query"]))
+        news.to_parquet(INTERIM / "news.parquet")
+        log.info("news: %d items", len(news))
+    for interval in ("60m", "1d"):
+        bars = fetch_bars(settings, interval, settings.price_lookback_days, now_utc=as_of)
+        bars.to_parquet(INTERIM / f"bars_{interval}.parquet")
+        log.info("bars %s: %d rows", interval, len(bars))
+
+
+# ---------------------------------------------------------------- score
+def score(settings: Settings, use_model: bool = True) -> None:
+    posts = pd.read_parquet(INTERIM / "posts.parquet")
+    prepared = prepare_posts(posts, settings)
+    scored = score_posts(prepared, settings.raw["sentiment"], use_model)
+    scored.to_parquet(INTERIM / "scored_posts.parquet")
+    news_p = INTERIM / "news.parquet"
+    news = pd.read_parquet(news_p) if news_p.exists() else pd.DataFrame()
+    score_news(news, settings.raw["sentiment"], use_model).to_parquet(INTERIM / "news_scored.parquet")
+    log.info("scored %d post-ticker rows, %d news", len(scored), len(news))
+
+
+# ---------------------------------------------------------------- features
+def features(settings: Settings) -> pd.DataFrame:
+    bars = add_technicals(pd.read_parquet(INTERIM / "bars_60m.parquet"))
+    posts = pd.read_parquet(INTERIM / "scored_posts.parquet")
+    news = pd.read_parquet(INTERIM / "news_scored.parquet")
+    feat = build_bar_features(bars, posts, news, settings.exchanges)
+    feat.to_parquet(PROCESSED / "bar_features.parquet")
+    bars[["symbol", "exchange", "open_utc", "close_utc", "o", "h", "l", "c", "v"]].to_parquet(PROCESSED / "bars_60m.parquet")
+    return feat
+
+
+# ---------------------------------------------------------------- model
+def _model_frame(feat: pd.DataFrame, settings: Settings, ex: str, as_of: pd.Timestamp) -> pd.DataFrame:
+    start, _ = apify_runner.window(settings, as_of)
+    # one day of warm-up so decayed sentiment is not starting from zero
+    d = feat[(feat["exchange"] == ex) & (feat["close_utc"] >= start + pd.Timedelta(days=1))]
+    return d.sort_values(["close_utc", "symbol"]).reset_index(drop=True)
+
+
+def model(settings: Settings, n_perm: int = 100) -> dict:
+    as_of = _as_of_path()
+    feat = pd.read_parquet(PROCESSED / "bar_features.parquet")
+    mcfg = settings.raw["model"]
+    results, oos_all, latest = {}, [], []
+    for ex_code, ex in settings.exchanges.items():
+        d_all = _model_frame(feat, settings, ex_code, as_of)
+        d = d_all.dropna(subset=["y"])
+        res, oos = tr.evaluate_exchange(d, ex.tz, int(mcfg["min_train_bars"]), int(mcfg["embargo_bars"]), n_perm)
+        res["daily"] = None
+        results[ex_code] = res
+        best = res["best_learned_model"]
+        oos_all.append(oos.assign(model=best, pred_price=oos["c"] * np.exp(oos[best]), actual_price=oos["next_close"]))
+        reg, feats, clf = tr.fit_final(d, best)
+        last = d_all.sort_values("close_utc").groupby("symbol").tail(1)
+        X = last[feats].astype(float).fillna(0).to_numpy()
+        Xa = last[tr.FEATURE_SETS["all"]].astype(float).fillna(0).to_numpy()
+        latest.append(last[["exchange", "symbol", "close_utc", "c"]].assign(
+            pred_ret=reg.predict(X), p_up=clf.predict_proba(Xa)[:, 1], model=best))
+        log.info("%s: best=%s rmse=%.1f rw=%.1f", ex_code, best, res["models"][best]["rmse"], res["models"]["random_walk"]["rmse"])
+    oos_df = pd.concat(oos_all, ignore_index=True)
+    oos_df[["exchange", "symbol", "close_utc", "target_close_utc", "actual_price", "pred_price", "model", "is_holdout",
+            "y", "random_walk", "momentum", "ridge_price", "ridge_social", "ridge_news", "ridge_all", "lgbm_all", "p_up"]
+           ].to_parquet(PROCESSED / "oos_predictions.parquet")
+    pd.concat(latest, ignore_index=True).to_parquet(INTERIM / "latest_predictions.parquet")
+    (INTERIM / "model_results.json").write_text(json.dumps(results, default=float, indent=1))
+    return results
+
+
+# ---------------------------------------------------------------- snapshot
+def _direction(x: float) -> str:
+    return "Bullish" if x > 0.05 else "Bearish" if x < -0.05 else "Neutral"
+
+
+def _decayed_mean(ts: pd.Series, val: pd.Series, w: pd.Series, as_of: pd.Timestamp, halflife_h: float = 48) -> float:
+    if len(val) == 0:
+        return float("nan")
+    age = (as_of - ts).dt.total_seconds() / 3600
+    ww = w * np.exp(-np.log(2) * age / halflife_h)
+    return float((ww * val).sum() / ww.sum()) if ww.sum() > 0 else float("nan")
+
+
+def snapshot(settings: Settings) -> pd.DataFrame:
+    as_of = _as_of_path()
+    posts = pd.read_parquet(INTERIM / "scored_posts.parquet")
+    posts = posts[~posts["is_spam"] & ~posts["is_dup"]].copy()
+    posts["w"] = engagement_weight(posts)
+    news = pd.read_parquet(INTERIM / "news_scored.parquet")
+    b60 = pd.read_parquet(INTERIM / "bars_60m.parquet")
+    b1d = pd.read_parquet(INTERIM / "bars_1d.parquet")
+    latest = pd.read_parquet(INTERIM / "latest_predictions.parquet").set_index("symbol")
+    cost = float(settings.raw["model"]["cost_bps"])
+    rows, top = [], {}
+    for ex_code, ex in settings.exchanges.items():
+        for t in ex.tickers:
+            p = posts[posts["ticker"] == t.symbol]
+            n = news[news["symbol"] == t.symbol] if not news.empty else news
+            d1 = b1d[b1d["symbol"] == t.symbol].sort_values("close_utc")
+            h1 = b60[b60["symbol"] == t.symbol].sort_values("close_utc")
+            price = float(d1["c"].iloc[-1]) if len(d1) else float(h1["c"].iloc[-1])
+            prev = float(d1["c"].iloc[-2]) if len(d1) > 1 else np.nan
+            s_soc = _decayed_mean(p["ts_utc"], p["sent"], p["w"], as_of)
+            s_news = _decayed_mean(n["ts_utc"], n["sent"], pd.Series(1.0, index=n.index), as_of, 72) if len(n) else np.nan
+            score = np.nansum([0.7 * s_soc if s_soc == s_soc else 0, 0.3 * s_news if s_news == s_news else 0]) / \
+                (0.7 * (s_soc == s_soc) + 0.3 * (s_news == s_news) or 1)
+            last24 = p[p["ts_utc"] > as_of - pd.Timedelta(hours=24)]
+            prior = p[p["ts_utc"] <= as_of - pd.Timedelta(hours=24)]
+            pos, neg = (p["sent"] > 0.1).sum(), (p["sent"] < -0.1).sum()
+            crowd = []
+            for txt, lang, w in zip(p["text_clean"], p["lang"], p["w"]):
+                crowd += [(v, float(w)) for v in extract_price_mentions(txt, lang)]
+            atr = daily_atr(d1) if len(d1) else np.nan
+            lv = compute_levels(d1, h1, price, crowd, n_each=2).to_dict()
+            pr = latest.loc[t.symbol] if t.symbol in latest.index else None
+            pred_ret = float(pr["pred_ret"]) if pr is not None else 0.0
+            p_up = float(pr["p_up"]) if pr is not None else 0.5
+            base = float(pr["c"]) if pr is not None else price
+            pos_ = suggest_position(price, pred_ret, p_up, float(np.nan_to_num(score)), lv["supports"], lv["resistances"], atr, cost)
+            row = {
+                "exchange": ex_code, "symbol": t.symbol, "name": t.name, "currency": ex.currency,
+                "price": price, "chg_1d_pct": (price / prev - 1) * 100 if prev == prev else np.nan,
+                "mentions": int(len(p)), "mentions_24h": int(len(last24)),
+                "sent_social": s_soc, "sent_news": s_news, "sent_score": float(score),
+                "sent_delta_24h": (last24["sent"].mean() - prior["sent"].mean()) if len(last24) and len(prior) else np.nan,
+                "bull_ratio": pos / (pos + neg) if pos + neg else np.nan, "direction": _direction(float(score)),
+                "news_count": int(len(n)),
+                "pred_base_price": base, "pred_price": base * np.exp(pred_ret), "pred_ret_pct": pred_ret * 100, "p_up": p_up,
+                "pred_model": pr["model"] if pr is not None else None,
+                "position_side": pos_.side, "position_size_pct": pos_.size_pct, "entry": pos_.entry, "stop": pos_.stop,
+                "target": pos_.target, "rr": pos_.rr, "rationale": pos_.rationale,
+                "supports": json.dumps(lv["supports"]), "resistances": json.dumps(lv["resistances"]),
+                "coverage": "ok" if len(p) >= 20 else "low",
+            }
+            for src in ("lihkg", "telegram", "naver", "daum"):
+                row[f"mentions_{src}"] = int((p["source"] == src).sum()) if src in ex.sources else np.nan
+            rows.append(row)
+            tp = p.assign(score_=p["w"] * (0.5 + p["sent"].abs())).nlargest(3, "score_")
+            top[t.symbol] = {
+                "posts": [{"source": r.source, "ts": r.ts_utc.isoformat(), "text": r.text_clean[:280], "likes": float(np.nan_to_num(r.likes)),
+                           "views": float(np.nan_to_num(r.views)), "sent": float(r.sent), "url": r.url} for r in tp.itertuples()],
+                "news": [{"title": r.title, "url": r.url, "domain": r.domain, "ts": r.ts_utc.isoformat(), "sent": float(r.sent)}
+                         for r in n.sort_values("ts_utc", ascending=False).head(3).itertuples()] if len(n) else [],
+            }
+    snap = pd.DataFrame(rows)
+    snap.to_parquet(PROCESSED / "snapshot.parquet")
+    snap.drop(columns=["supports", "resistances"]).assign(
+        S1=[json.loads(s)[0]["price"] if json.loads(s) else np.nan for s in snap["supports"]],
+        S2=[json.loads(s)[1]["price"] if len(json.loads(s)) > 1 else np.nan for s in snap["supports"]],
+        R1=[json.loads(s)[0]["price"] if json.loads(s) else np.nan for s in snap["resistances"]],
+        R2=[json.loads(s)[1]["price"] if len(json.loads(s)) > 1 else np.nan for s in snap["resistances"]],
+    ).to_csv(PROCESSED / f"snapshot_{as_of.strftime('%Y%m%d')}.csv", index=False, encoding="utf-8-sig")
+    (PROCESSED / "top_items.json").write_text(json.dumps(top, ensure_ascii=False, indent=1), encoding="utf-8")
+    _log_live(snap, latest, as_of)
+    _write_metrics(settings, as_of, posts, news)
+    return snap
+
+
+def _log_live(snap: pd.DataFrame, latest: pd.DataFrame, as_of: pd.Timestamp) -> None:
+    """Append this run's n+1 forecasts (from the last closed 60m bar) to the live log."""
+    rows = []
+    for r in snap.itertuples():
+        if r.symbol not in latest.index:
+            continue
+        lr = latest.loc[r.symbol]
+        rows.append({
+            "made_at_utc": pd.Timestamp.now(tz="UTC").isoformat(), "exchange": r.exchange, "symbol": r.symbol,
+            "as_of_close_utc": pd.Timestamp(lr["close_utc"]).isoformat(), "target_close_utc": "",
+            "last_price": float(lr["c"]), "pred_price": float(r.pred_price), "pred_ret_pct": float(r.pred_ret_pct),
+            "p_up": float(r.p_up), "actual_price": np.nan, "abs_err": np.nan, "dir_hit": np.nan,
+        })
+    new = pd.DataFrame(rows)
+    if LIVE_FILE.exists():
+        old = pd.read_csv(LIVE_FILE, dtype={"symbol": str})
+        new = pd.concat([old, new]).drop_duplicates(["symbol", "as_of_close_utc"], keep="first")
+    new.to_csv(LIVE_FILE, index=False)
+
+
+def _write_metrics(settings: Settings, as_of: pd.Timestamp, posts: pd.DataFrame, news: pd.DataFrame) -> None:
+    res = json.loads((INTERIM / "model_results.json").read_text())
+    cov = {}
+    for ex_code, ex in settings.exchanges.items():
+        p = posts[posts["exchange"] == ex_code]
+        cov[ex_code] = {s: int((p["source"] == s).sum()) for s in ex.sources}
+        cov[ex_code]["news"] = int((news["exchange"] == ex_code).sum()) if not news.empty else 0
+    gold = PROCESSED / "sentiment_check.json"
+    out = {"as_of": as_of.isoformat(), "coverage": cov,
+           "sentiment_check": json.loads(gold.read_text()) if gold.exists() else {}, **res}
+    (PROCESSED / "metrics.json").write_text(json.dumps(out, default=float, indent=1))
+
+
+# ---------------------------------------------------------------- live check
+def check(settings: Settings) -> pd.DataFrame:
+    """Score logged forecasts whose next 60m bar has now closed."""
+    if not LIVE_FILE.exists():
+        return pd.DataFrame()
+    live = pd.read_csv(LIVE_FILE, dtype={"symbol": str})
+    bars = fetch_bars(settings, "60m", 7)
+    for i, r in live[live["actual_price"].isna()].iterrows():
+        b = bars[(bars["symbol"] == r["symbol"]) & (bars["close_utc"] > pd.Timestamp(r["as_of_close_utc"]))].sort_values("close_utc")
+        if b.empty:
+            continue
+        nxt = b.iloc[0]
+        live.loc[i, ["target_close_utc", "actual_price"]] = [nxt["close_utc"].isoformat(), float(nxt["c"])]
+        live.loc[i, "abs_err"] = abs(float(nxt["c"]) - r["pred_price"])
+        actual_up = float(nxt["c"]) > r["last_price"]
+        live.loc[i, "dir_hit"] = float((r["pred_price"] > r["last_price"]) == actual_up)
+    live.to_csv(LIVE_FILE, index=False)
+    return live
+
+
+def report(settings: Settings):
+    from senti.report.build import build_report
+
+    as_of = _as_of_path()
+    return build_report(PROCESSED, REPORTS / f"report_{as_of.strftime('%Y%m%d')}.html")

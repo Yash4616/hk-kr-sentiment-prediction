@@ -5,7 +5,7 @@ __pycache__/
 .pytest_cache/
 data/raw/
 data/interim/
-data/processed/*.parquet
+# processed parquet outputs are committed so `senti report` rebuilds the report from a fresh clone
 *.egg-info/
 .hf_cache/
 reports/demo_report.html

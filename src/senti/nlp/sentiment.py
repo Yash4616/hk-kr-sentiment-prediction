@@ -17,6 +17,14 @@ from senti.nlp.lexicon import lexicon_score, load_lexicons
 log = logging.getLogger(__name__)
 _CACHE: dict = {}
 
+# Hugging Face commits of the models used for the published run, so a re-run downloads the same weights
+REVISIONS = {
+    "cardiffnlp/twitter-xlm-roberta-base-sentiment": "f2f1202b1bdeb07342385c3f807f9c07cd8f5cf8",
+    "ProsusAI/finbert": "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031",
+    "yiyanghkust/finbert-tone-chinese": "e91b1a3af10e1e8c9c03429d3cd7d5e9a1c8000d",
+    "snunlp/KR-FinBert-SC": "f8586286cc3161fb648e9fee09a456069fd846d0",
+}
+
 
 def _load(model_name: str):
     if model_name not in _CACHE:
@@ -24,8 +32,9 @@ def _load(model_name: str):
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         torch.set_num_threads(max(1, (os.cpu_count() or 2)))
-        tok = AutoTokenizer.from_pretrained(model_name)
-        mdl = AutoModelForSequenceClassification.from_pretrained(model_name).eval()
+        rev = REVISIONS.get(model_name)
+        tok = AutoTokenizer.from_pretrained(model_name, revision=rev)
+        mdl = AutoModelForSequenceClassification.from_pretrained(model_name, revision=rev).eval()
         labels = {i: str(l).lower() for i, l in mdl.config.id2label.items()}
         pos = next((i for i, l in labels.items() if "pos" in l), 2)
         neg = next((i for i, l in labels.items() if "neg" in l), 0)

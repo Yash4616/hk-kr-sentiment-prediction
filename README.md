@@ -88,13 +88,32 @@ Every Apify run used is logged with its run ID in `data/raw/apify_runs.jsonl`. `
 
 ## Setup
 
+Python 3.12 (3.11+ works). Every package is pinned; `requirements-lock.txt` is the exact environment of the published run.
+
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # Windows  (source .venv/bin/activate on macOS/Linux)
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -e .[dev]
-copy .env.example .env            # then fill in APIFY_TOKEN and EXA_API_KEY
+pip install -r requirements-lock.txt --extra-index-url https://download.pytorch.org/whl/cpu
+pip install -e . --no-deps
+copy .env.example .env            # then fill in APIFY_TOKEN and EXA_API_KEY (only needed to scrape again)
 ```
+
+## Reproducing the published results
+
+| What | Command | Needs | Result |
+|---|---|---|---|
+| Test suite | `pytest -q` | nothing | 210 tests pass; no network |
+| The report, exactly | `python -m senti report` | nothing (reads the committed `data/processed/`) | the same `reports/report_20261202.html` |
+| README results table | `python -m senti readme` | nothing | regenerated from `metrics.json` and the snapshot |
+| Models, levels, snapshot, lead/lag from the processed posts | `python -m senti features` → `train` → `analysis` → `snapshot` → `report` | the local `data/interim/` of the run | byte-identical `metrics.json`, snapshot, `leadlag.json`, `events.json` and report (checked: all models and tests are seeded; only the live log's `made_at_utc` changes) |
+| The whole run from scratch | `python -m senti run-all --as-of 2026-12-02T09:05Z` | Apify + Exa keys | the same 10-day window, re-scraped; see below |
+
+The raw scraped posts (`data/raw/`, `data/interim/`) are third-party user content and are not in the repository, so a from-scratch run re-scrapes the same window. Expect close but not identical numbers:
+- posts deleted since 2 Dec are gone, and like/view counts keep growing;
+- Naver and Telegram are paged from newest to oldest, so a much later run has to page past newer posts first (raise the page caps in `config/settings.yaml` if a cap warning appears);
+- Exa search results can change.
+
+Prices come from Yahoo for the same dates, and the sentiment models are pinned to exact Hugging Face commits (`src/senti/nlp/sentiment.py`).
 
 ## Run
 

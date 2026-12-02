@@ -2,7 +2,40 @@
 
 A Python pipeline that scrapes retail investor chatter about **5 Hang Seng (HKEX)** and **5 KOSPI (KRX)** stocks with **Apify**, adds recent news from **Exa**, scores sentiment with a model plus a Cantonese and Korean retail-slang lexicon, aligns everything to **UTC hourly price bars**, and predicts the **next bar's price (n+1)**. Predictions are scored with walk-forward out-of-sample validation and a live forward check. The output is a self-contained visual report per exchange.
 
-<!-- RESULTS -->
+## Results (10-day window ending 2 Dec 2026 09:05 UTC)
+
+| | Hong Kong | Korea |
+|---|---|---|
+| Social posts matched to the 5 stocks | 137 (Telegram 113, LIHKG 24) | 99,633 (Naver 99,433, Daum 200) |
+| Exa news items | 144 | 139 |
+| Walk-forward predictions (hourly, n+1) | 180 | 145 |
+| Random walk RMSE (bp) | 128.4 | 133.7 |
+| Best learned model, RMSE (bp) | lgbm_all 139.0 | ridge_all 140.2 |
+| Best learned model, direction hit rate | 60.1% (p = 0.12) | 43.8% (p = 0.77) |
+| Diebold-Mariano vs random walk | stat +1.20, p = 0.23 | stat +2.28, p = 0.02 |
+| Ablation RMSE: price only → all features | 144.3 → 141.6 | 143.2 → 140.2 |
+| Permutation test (sentiment shuffled 100×), p | 0.17 | 0.67 |
+| Hold-out day (2026-12-02), hit rate | 70% over 30 predictions | 36% over 25 predictions |
+
+**What this says.**
+- At the one-hour horizon **no model beats a random walk out of sample** on either exchange. This is the honest result, and the position engine respects it: with no validated edge, every suggested position is Flat.
+- Sentiment features do help *relative to a price-only model*. Adding social and news inputs lowers RMSE in the ablation on both exchanges, and in Hong Kong the shuffled-sentiment test puts the real features at p ≈ 0.17. That is a hint, not a significant effect.
+- In Korea the learned models are significantly *worse* than a random walk (Diebold-Mariano p ≈ 0.02). Ten days of hourly bars is a small, regime-heavy sample: 25 Nov was a sharp sell-off with 13k Samsung posts in one day.
+
+**Per-ticker snapshot** (full table in `data/processed/snapshot_20261202.csv` and the report):
+
+| Exch | Ticker | Price | Mentions | Sentiment | Direction | n+1 forecast | Position | S1 / R1 |
+|---|---|---|---|---|---|---|---|---|
+| HK | 9988 Alibaba Group | 86.70 | 51 | -0.00 | Neutral | 86.59 (-0.13%) | Flat | 84.94 / 87.03 |
+| HK | 0700 Tencent Holdings | 345.00 | 29 | +0.08 | Bullish | 344.33 (-0.19%) | Flat | 341.10 / 347.87 |
+| HK | 1810 Xiaomi Corp | 24.92 | 22 | +0.06 | Bullish | 24.92 (-0.02%) | Flat | 24.66 / 25.34 |
+| HK | 1211 BYD Company | 55.75 | 20 | +0.00 | Neutral | 56.17 (+0.75%) | Flat | 54.94 / 56.77 |
+| HK | 3690 Meituan | 66.50 | 15 | +0.14 | Bullish | 65.52 (-1.49%) | Flat | 65.70 / 67.54 |
+| KR | 005930 Samsung Electronics | 195,500 | 46,832 | -0.03 | Neutral | 195,728 (+0.12%) | Flat | 195,245 / 202,320 |
+| KR | 000660 SK hynix | 1,291,000 | 43,088 | +0.03 | Neutral | 1,292,110 (+0.09%) | Flat | 1,266,793 / 1,319,193 |
+| KR | 035420 NAVER Corp | 166,200 | 5,719 | -0.16 | Bearish | 166,442 (+0.15%) | Flat | 164,725 / 167,173 |
+| KR | 005380 Hyundai Motor | 273,500 | 3,700 | -0.19 | Bearish | 273,900 (+0.15%) | Flat | 268,684 / 277,442 |
+| KR | 373220 LG Energy Solution | 319,500 | 294 | -0.12 | Bearish | 319,782 (+0.09%) | Flat | 315,939 / 324,484 |
 
 ---
 

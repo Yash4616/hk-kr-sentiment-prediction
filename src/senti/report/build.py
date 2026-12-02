@@ -55,6 +55,8 @@ MODEL_LABEL = {
     "random_walk": "Random walk",
     "momentum": "Momentum",
     "ridge_price": "Ridge, price only",
+    "ridge_social": "Ridge, price + social",
+    "ridge_news": "Ridge, price + news",
     "ridge_all": "Ridge, all features",
     "lgbm_all": "LightGBM, all features",
 }
@@ -784,7 +786,7 @@ def _ablation_fig(abl: list[dict]) -> go.Figure | None:
     hits = [_f(a.get("hit_rate")) * 100 for a in rows]
     best_mae = int(np.argmin(maes))
     fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.06, subplot_titles=("MAE (bp of return), lower is better", "Hit rate (%), 50 is a coin flip"))
-    for col, (vals, fmt) in enumerate(((maes, "{:,.3f}"), (hits, "{:.1f}")), start=1):
+    for col, (vals, fmt) in enumerate(((maes, "{:,.1f}"), (hits, "{:.1f}")), start=1):
         best = best_mae if col == 1 else (int(np.nanargmax(vals)) if np.isfinite(vals).any() else None)
         fig.add_trace(
             go.Scatter(

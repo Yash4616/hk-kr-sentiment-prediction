@@ -227,7 +227,7 @@ def snapshot(settings: Settings) -> pd.DataFrame:
                 "position_side": pos_.side, "position_size_pct": pos_.size_pct, "entry": pos_.entry, "stop": pos_.stop,
                 "target": pos_.target, "rr": pos_.rr, "rationale": pos_.rationale,
                 "supports": json.dumps(lv["supports"]), "resistances": json.dumps(lv["resistances"]),
-                "coverage": "ok" if len(p) >= 20 and not thin else "low",
+                "coverage": "ok" if len(p) >= 20 else "low",
                 "coverage_note": ("few posts from: " + ", ".join(thin)) if thin else "",
             }
             for src in ("lihkg", "telegram", "naver", "daum"):

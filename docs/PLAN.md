@@ -12,7 +12,7 @@
 
 ---
 
-## 0. Scope decisions (defaults — confirm in user.md)
+## 0. Scope decisions
 
 | Decision | Default | Why |
 |---|---|---|
